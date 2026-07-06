@@ -1,27 +1,11 @@
 import {
-  ACTION_TIMEOUT_MS,
-  DEFAULT_ATLAS,
-  DEFAULT_ATLAS_HASH,
-  GAME_VERSION,
-  MIN_SUPPORTED_VERSION,
   QUALITIES,
   SERVER_TICK_MS,
   STARTING_COINS,
-  calculateAssetValue,
-  calculateGrowSeconds,
-  calculateHarvestQuantity,
-  calculateMarketPrice,
-  getAtlasItem,
-  getCropForSeed,
-  getSeason,
-  getWeather,
+  defaultFormulaKernel,
   itemHash,
-  makeVersionManifest,
   resultHash,
-  rollFishingDurationSeconds,
-  rollFishingLoot,
-  saveHash,
-  worldClock
+  saveHash
 } from "@synergy/shared";
 import type {
   ActionResponse,
@@ -66,6 +50,7 @@ interface PlayerState {
 }
 
 export class GameService {
+  private readonly formulas = defaultFormulaKernel;
   private players = new Map<string, PlayerState>();
   private idempotency = new Map<string, ActionResponse<unknown>>();
   private sockets = new Map<string, Set<SocketLike>>();
@@ -113,7 +98,7 @@ export class GameService {
   }
 
   versionManifest() {
-    return makeVersionManifest(this.assetHash);
+    return this.formulas.world.versionManifest(this.assetHash);
   }
 
   connect(playerId: string, socket: SocketLike) {
@@ -159,7 +144,7 @@ export class GameService {
         this.removeInventory(player, body.baitItemId, "common", 1);
       }
       const rng = new SeededRng(`${playerId}:${body.clientActionId}:${Date.now()}`);
-      const durationSeconds = rollFishingDurationSeconds(rng);
+      const durationSeconds = this.formulas.fishing.durationSeconds(rng);
       const now = new Date();
       const endsAt = new Date(now.getTime() + durationSeconds * 1000);
       const task: FishingTask = {
@@ -191,13 +176,13 @@ export class GameService {
         throw new GameError("钓鱼还没结束");
       }
       const rng = new SeededRng(task.seed);
-      const loot = rollFishingLoot(rng, this.weather(), this.season()).map((drop) => ({
+      const loot = this.formulas.fishing.loot(rng, this.weather(), this.season()).map((drop) => ({
         ...drop,
         quantity: drop.quantity + (task.rodPower > 1 && drop.itemId.endsWith("_seed") ? 1 : 0)
       }));
       for (const drop of loot) {
         this.addInventory(player, drop.itemId, drop.quality, drop.quantity);
-        const item = getAtlasItem(drop.itemId);
+        const item = this.formulas.catalog.getItem(drop.itemId);
         if (item?.type === "fish") {
           player.stats.fishCaught += drop.quantity;
         }
@@ -218,21 +203,21 @@ export class GameService {
       if (plot.status !== "empty") {
         throw new GameError("这块地不能种植");
       }
-      const seed = getAtlasItem(body.seedItemId);
-      const crop = getCropForSeed(body.seedItemId);
+      const seed = this.formulas.catalog.getItem(body.seedItemId);
+      const crop = this.formulas.catalog.getCropForSeed(body.seedItemId);
       if (!seed || seed.type !== "seed" || !crop) {
         throw new GameError("种子不存在或没有对应作物");
       }
       this.removeInventory(player, body.seedItemId, body.quality, 1);
       const now = new Date();
-      const growSeconds = calculateGrowSeconds(seed, body.quality, this.weather(), this.season(), plot.plotCoeff);
+      const growSeconds = this.formulas.farming.growSeconds(seed, body.quality, this.weather(), this.season(), plot.plotCoeff);
       plot.status = "growing";
       plot.seedId = body.seedItemId;
       plot.cropId = crop.id;
       plot.quality = body.quality;
       plot.plantedAt = now.toISOString();
       plot.readyAt = new Date(now.getTime() + growSeconds * 1000).toISOString();
-      plot.harvestQty = calculateHarvestQuantity(body.quality);
+      plot.harvestQty = this.formulas.farming.harvestQuantity(body.quality);
       plot.stealableQty = Math.min(1, plot.harvestQty);
       plot.stolenBy = [];
       this.touch(player);
@@ -314,7 +299,7 @@ export class GameService {
     return this.withIdempotency(playerId, body.clientActionId, body, () => {
       this.assertVersion(body.version, body.atlasHash);
       const player = this.ensurePlayer(playerId);
-      const item = getAtlasItem(body.itemId);
+      const item = this.formulas.catalog.getItem(body.itemId);
       if (!item) {
         throw new GameError("物品不存在");
       }
@@ -342,10 +327,10 @@ export class GameService {
   market(): MarketPrice[] {
     const weather = this.weather();
     const season = this.season();
-    return DEFAULT_ATLAS.flatMap((item) =>
+    return this.formulas.meta.atlas.flatMap((item) =>
       QUALITIES.map((quality) => {
         const key = `${item.id}:${quality}`;
-        return calculateMarketPrice(item, quality, weather, season, this.marketSupplyEMA.get(key) ?? 1);
+        return this.formulas.market.price(item, quality, weather, season, this.marketSupplyEMA.get(key) ?? 1);
       })
     );
   }
@@ -382,11 +367,11 @@ export class GameService {
   snapshotWorld(): WorldSnapshot {
     const date = new Date();
     return {
-      ...worldClock(date),
+      ...this.formulas.world.clock(date),
       serverRevision: this.serverRevision,
-      atlasHash: DEFAULT_ATLAS_HASH,
-      version: GAME_VERSION,
-      minSupportedVersion: MIN_SUPPORTED_VERSION,
+      atlasHash: this.formulas.meta.atlasHash,
+      version: this.formulas.meta.version,
+      minSupportedVersion: this.formulas.meta.minSupportedVersion,
       region: this.region,
       season: this.season(date),
       weather: this.weather(date),
@@ -434,7 +419,7 @@ export class GameService {
       const plot = player.plots[0];
       plot.status = "ready";
       plot.cropId = cropId;
-      plot.seedId = getAtlasItem(cropId)?.seedId;
+      plot.seedId = this.formulas.catalog.getItem(cropId)?.seedId;
       plot.quality = quality;
       plot.plantedAt = new Date(Date.now() - 120_000).toISOString();
       plot.readyAt = new Date(Date.now() - 60_000).toISOString();
@@ -474,7 +459,7 @@ export class GameService {
         ok: false,
         message,
         serverRevision: this.serverRevision,
-        atlasHash: DEFAULT_ATLAS_HASH,
+        atlasHash: this.formulas.meta.atlasHash,
         resultHash: resultHash({ ok: false, message, body })
       };
       this.idempotency.set(key, response as ActionResponse<unknown>);
@@ -487,7 +472,7 @@ export class GameService {
       ok: true,
       message,
       serverRevision: this.serverRevision,
-      atlasHash: DEFAULT_ATLAS_HASH,
+        atlasHash: this.formulas.meta.atlasHash,
       saveHash: player.saveHash,
       data
     };
@@ -498,18 +483,18 @@ export class GameService {
   }
 
   private assertVersion(version: string | undefined, clientAtlasHash?: string) {
-    const allowed = semverGte(version ?? GAME_VERSION, MIN_SUPPORTED_VERSION);
+    const allowed = semverGte(version ?? this.formulas.meta.version, this.formulas.meta.minSupportedVersion);
     if (!allowed) {
       throw new GameError("前端版本过旧，请刷新页面");
     }
-    if (clientAtlasHash && clientAtlasHash !== DEFAULT_ATLAS_HASH) {
+    if (clientAtlasHash && clientAtlasHash !== this.formulas.meta.atlasHash) {
       throw new GameError("图鉴版本不一致，请刷新页面");
     }
   }
 
   private addInventory(player: PlayerState, itemId: string, quality: Quality, quantity: number, bump = true) {
     if (quantity <= 0) return;
-    const item = getAtlasItem(itemId);
+    const item = this.formulas.catalog.getItem(itemId);
     if (!item) {
       throw new GameError("物品不存在");
     }
@@ -529,7 +514,7 @@ export class GameService {
   }
 
   private removeInventory(player: PlayerState, itemId: string, quality: Quality, quantity: number) {
-    const item = getAtlasItem(itemId);
+    const item = this.formulas.catalog.getItem(itemId);
     const normalizedQuality = item?.qualityEnabled ? quality : "common";
     const key = `${itemId}:${normalizedQuality}`;
     const current = player.inventory.get(key);
@@ -613,7 +598,7 @@ export class GameService {
   }
 
   private toPublic(player: PlayerState, market = this.market()): PlayerPublic {
-    const assetValue = calculateAssetValue(player.coins, [...player.inventory.values()], market);
+    const assetValue = this.formulas.market.assetValue(player.coins, [...player.inventory.values()], market);
     return {
       id: player.id,
       nickname: player.nickname,
@@ -627,11 +612,11 @@ export class GameService {
   }
 
   private weather(date = new Date()): WeatherState {
-    return getWeather(date, this.region);
+    return this.formulas.world.weather(date, this.region);
   }
 
   private season(date = new Date()): SeasonState {
-    return getSeason(date);
+    return this.formulas.world.season(date);
   }
 
   private bumpSupply(key: string, quantity: number) {

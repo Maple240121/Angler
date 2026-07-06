@@ -6,7 +6,8 @@ export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: {
-      "@synergy/shared": fileURLToPath(new URL("../../packages/shared/src/index.ts", import.meta.url))
+      "@synergy/shared": fileURLToPath(new URL("../../packages/shared/src/index.ts", import.meta.url)),
+      "@synergy/visual-spec": fileURLToPath(new URL("../../packages/visual-spec/src/index.ts", import.meta.url))
     }
   },
   server: {

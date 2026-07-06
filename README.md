@@ -44,6 +44,15 @@ npm run verify
 - 服务端 atlasHash 校验、saveHash/resultHash 响应、幂等重放。
 - 经济模拟器检查鱼、种子和资产价值不会断流。
 
+## Team Workflow
+
+- 部署引导：[docs/TEAM_DEPLOYMENT.md](docs/TEAM_DEPLOYMENT.md)
+- Git 规则：[docs/GIT_RULES.md](docs/GIT_RULES.md)
+- 模块边界：[docs/MODULE_BOUNDARIES.md](docs/MODULE_BOUNDARIES.md)
+- 画面清单：[docs/VISUAL_REQUIREMENTS.md](docs/VISUAL_REQUIREMENTS.md)
+
+内核公式统一通过 `GameFormulaKernel` 暴露；画面制作只修改 `apps/web/src/visual` 和 `packages/visual-spec`，不得直接修改 `packages/shared`。
+
 ## Public API
 
 - `GET /bootstrap`

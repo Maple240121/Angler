@@ -1,6 +1,7 @@
 export * from "./atlas.js";
 export * from "./constants.js";
 export * from "./formulas.js";
+export * from "./formula-kernel.js";
 export * from "./hashes.js";
 export * from "./rng.js";
 export * from "./schemas.js";
