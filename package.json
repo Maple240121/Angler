@@ -1,0 +1,25 @@
+{
+  "name": "synergy",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "npm run build -w @synergy/shared && concurrently -n server,web -c green,cyan \"npm run dev -w @synergy/server\" \"npm run dev -w @synergy/web\"",
+    "build": "npm run build -ws",
+    "test": "npm run build -w @synergy/shared && npm run test -ws --if-present",
+    "typecheck": "npm run typecheck -ws --if-present",
+    "verify": "npm run verify -w @synergy/shared"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.4"
+  }
+}
