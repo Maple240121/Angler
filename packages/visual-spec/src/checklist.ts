@@ -23,6 +23,8 @@ export const VISUAL_REQUIREMENTS: readonly VisualRequirement[] = [
   { id: "VIS-106", title: "产物介绍", status: "required", owner: "visual", acceptance: "背包每个产物显示名称、品质、数量和介绍。" },
   { id: "VIS-107", title: "同步状态", status: "required", owner: "visual", acceptance: "显示在线、同步中、离线、加载状态。" },
   { id: "VIS-108", title: "错误提示", status: "required", owner: "visual", acceptance: "操作失败必须显示明确提示。" },
+  { id: "VIS-109", title: "五区一栏布局", status: "required", owner: "visual", acceptance: "顶栏、农场舞台、行动面板、交易区、群友横排、消息区和底栏结构完整。" },
+  { id: "VIS-110", title: "双消息面板", status: "required", owner: "visual", acceptance: "个人消息和世界频道分开展示，个人消息可自动播报本地操作结果。" },
   { id: "VIS-201", title: "只展示快照", status: "required", owner: "visual", acceptance: "画面只消费服务端快照、缓存快照或集成层 view model。" },
   { id: "VIS-202", title: "不算权威经济", status: "required", owner: "visual", acceptance: "画面不计算掉落、产量、权威价格或排行榜资产。" },
   { id: "VIS-203", title: "不改内核", status: "required", owner: "visual", acceptance: "画面 PR 不修改 packages/shared。" },

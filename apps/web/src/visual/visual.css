@@ -12,6 +12,8 @@
   --mist: #d7e4d0;
   --danger: #e06a55;
   --focus: #f2df7b;
+  --rise: #74d37d;
+  --fall: #df6b5f;
   font-family: "Lucida Console", "Courier New", monospace;
   background: var(--ink);
   color: var(--mist);
@@ -81,6 +83,7 @@ select {
 h1,
 h2,
 h3,
+h4,
 p {
   margin: 0;
 }
@@ -97,7 +100,8 @@ h2 {
   color: #ffffff;
 }
 
-h3 {
+h3,
+h4 {
   font-size: 15px;
   color: #ffffff;
 }
@@ -129,7 +133,7 @@ p {
 }
 
 .app-shell {
-  width: min(1440px, 100%);
+  width: min(1480px, 100%);
   min-height: 100vh;
   margin: 0 auto;
   padding: 16px 16px 104px;
@@ -138,7 +142,7 @@ p {
 .top-strip {
   min-height: 72px;
   display: grid;
-  grid-template-columns: minmax(180px, 1.4fr) repeat(4, minmax(120px, 0.8fr));
+  grid-template-columns: minmax(180px, 1.35fr) repeat(5, minmax(110px, 0.65fr));
   gap: 10px;
   align-items: stretch;
   margin-bottom: 14px;
@@ -147,10 +151,11 @@ p {
 .identity,
 .metric,
 .status-pill,
+.top-action,
 .action-panel,
-.inventory-panel,
-.market-panel,
-.friends-panel {
+.trade-panel,
+.friends-panel,
+.feed-panel {
   border: 1px solid var(--line);
   border-radius: 8px;
   background: rgba(32, 35, 31, 0.94);
@@ -193,8 +198,7 @@ p {
   color: #b6c1ad;
 }
 
-.metric strong,
-.status-pill strong {
+.metric strong {
   font-size: 17px;
 }
 
@@ -211,19 +215,25 @@ p {
   color: var(--amber);
 }
 
-.game-grid {
+.top-action {
+  min-height: 100%;
+  align-self: stretch;
+}
+
+.layout-grid {
   display: grid;
-  grid-template-columns: minmax(420px, 1.4fr) minmax(280px, 0.8fr) minmax(320px, 0.8fr);
+  grid-template-columns: minmax(440px, 1.15fr) minmax(260px, 0.65fr) minmax(390px, 0.9fr);
   grid-template-areas:
-    "stage actions inventory"
-    "stage market friends";
+    "stage actions trade"
+    "friends friends trade"
+    "personal personal world";
   gap: 14px;
 }
 
 .stage {
   grid-area: stage;
   position: relative;
-  min-height: 640px;
+  min-height: 620px;
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -373,35 +383,70 @@ p {
   filter: grayscale(0.5);
 }
 
+.seed-popover {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 42px;
+  z-index: 4;
+  display: grid;
+  gap: 6px;
+  max-height: 190px;
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--reed);
+  border-radius: 8px;
+  background: #171c17;
+  box-shadow: 0 14px 28px rgba(0, 0, 0, 0.45);
+}
+
+.seed-popover-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.seed-popover-head button {
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+}
+
 .action-panel {
   grid-area: actions;
 }
 
-.inventory-panel {
-  grid-area: inventory;
-}
-
-.market-panel {
-  grid-area: market;
+.trade-panel {
+  grid-area: trade;
 }
 
 .friends-panel {
   grid-area: friends;
 }
 
+.personal-feed {
+  grid-area: personal;
+}
+
+.world-feed {
+  grid-area: world;
+}
+
 .action-panel,
-.inventory-panel,
-.market-panel,
-.friends-panel {
+.trade-panel,
+.friends-panel,
+.feed-panel {
+  min-width: 0;
   padding: 14px;
   display: flex;
   flex-direction: column;
   gap: 12px;
-  min-width: 0;
 }
 
 .fishing-box,
-.field-tools {
+.market-table,
+.inventory-grid-panel {
   display: grid;
   gap: 10px;
 }
@@ -436,20 +481,127 @@ p {
     var(--reed);
 }
 
-.stack-list,
-.friend-list {
+.price-table {
   display: grid;
-  gap: 8px;
+  gap: 6px;
+  max-height: 288px;
   overflow: auto;
-  max-height: 380px;
-  padding-right: 4px;
 }
 
-.stack-row,
+.price-row {
+  width: 100%;
+  min-height: 34px;
+  display: grid;
+  grid-template-columns: minmax(116px, 1.6fr) 54px 54px 58px;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 8px;
+  border: 1px solid #3b4038;
+  border-radius: 6px;
+  background: #242822;
+  color: var(--mist);
+  text-align: left;
+}
+
+.price-head {
+  min-height: 30px;
+  background: #171c17;
+  color: #aab6a1;
+  font-size: 12px;
+}
+
+.price-row.up span:last-child {
+  color: var(--rise);
+}
+
+.price-row.down span:last-child {
+  color: var(--fall);
+}
+
+.filter-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.filter-tabs button {
+  min-height: 32px;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+.filter-tabs button[aria-pressed="true"] {
+  border-color: var(--reed);
+  background: #33452c;
+}
+
+.inventory-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+  gap: 8px;
+  max-height: 326px;
+  overflow: auto;
+  padding-right: 2px;
+}
+
+.inventory-card {
+  position: relative;
+  min-height: 138px;
+  display: grid;
+  grid-template-rows: 28px 1fr auto;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid #3b4038;
+  border-radius: 6px;
+  background: #242822;
+  overflow: hidden;
+}
+
+.inventory-card p {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.inventory-card strong {
+  justify-self: start;
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: #171c17;
+  font-size: 12px;
+}
+
+.quality-fine {
+  border-color: #6da96c;
+}
+
+.quality-rare {
+  border-color: #5aa6d8;
+}
+
+.quality-epic {
+  border-color: #b779d8;
+}
+
+.quality-legendary {
+  border-color: var(--amber);
+}
+
+.friend-list {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(220px, 1fr);
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
 .friend-row {
   display: grid;
-  grid-template-columns: 34px 1fr auto;
-  gap: 10px;
+  grid-template-columns: 34px 1fr;
+  grid-template-rows: auto auto;
+  gap: 8px 10px;
   align-items: center;
   min-width: 0;
   padding: 8px;
@@ -458,14 +610,60 @@ p {
   background: #242822;
 }
 
-.stack-row div,
+.friend-row button {
+  grid-column: 1 / -1;
+}
+
 .friend-row div {
   min-width: 0;
 }
 
-.stack-row p,
 .friend-row p {
   overflow-wrap: anywhere;
+}
+
+.feed-panel {
+  min-height: 132px;
+}
+
+.feed-list {
+  display: grid;
+  gap: 6px;
+  max-height: 180px;
+  overflow: auto;
+}
+
+.feed-message {
+  display: grid;
+  grid-template-columns: 76px 1fr;
+  gap: 8px;
+  align-items: start;
+  padding: 7px 8px;
+  border: 1px solid #3b4038;
+  border-radius: 6px;
+  background: #242822;
+}
+
+.feed-message span {
+  color: #aab6a1;
+  font-size: 11px;
+}
+
+.feed-message strong {
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.feed-message.success {
+  border-color: var(--reed);
+}
+
+.feed-message.rare {
+  border-color: var(--amber);
+}
+
+.feed-message.warning {
+  border-color: var(--danger);
 }
 
 .item-sprite {
@@ -495,29 +693,12 @@ p {
   background: var(--berry);
 }
 
-.price-ticker {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  max-height: 136px;
-  overflow: auto;
-}
-
-.price-ticker span {
-  padding: 5px 7px;
-  border: 1px solid #3b4038;
-  border-radius: 5px;
-  color: #dfe8d8;
-  background: #242822;
-  font-size: 12px;
-}
-
 .taskbar {
   position: fixed;
   left: 50%;
   bottom: 12px;
   z-index: 5;
-  width: min(1410px, calc(100% - 24px));
+  width: min(1450px, calc(100% - 24px));
   transform: translateX(-50%);
   display: grid;
   grid-template-columns: repeat(6, minmax(120px, 1fr));
@@ -607,17 +788,18 @@ p {
   }
 }
 
-@media (max-width: 1120px) {
+@media (max-width: 1180px) {
   .top-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .game-grid {
+  .layout-grid {
     grid-template-columns: 1fr 1fr;
     grid-template-areas:
       "stage stage"
-      "actions inventory"
-      "market friends";
+      "actions trade"
+      "friends trade"
+      "personal world";
   }
 
   .stage {
@@ -629,23 +811,24 @@ p {
   }
 }
 
-@media (max-width: 720px) {
+@media (max-width: 760px) {
   .app-shell {
     padding: 10px 10px 188px;
   }
 
   .top-strip,
-  .game-grid {
+  .layout-grid {
     grid-template-columns: 1fr;
   }
 
-  .game-grid {
+  .layout-grid {
     grid-template-areas:
       "stage"
       "actions"
-      "inventory"
-      "market"
-      "friends";
+      "trade"
+      "friends"
+      "personal"
+      "world";
   }
 
   .stage {
@@ -660,6 +843,11 @@ p {
 
   .plot-tile {
     min-height: 122px;
+  }
+
+  .price-row {
+    grid-template-columns: minmax(104px, 1fr) 44px 44px 48px;
+    font-size: 12px;
   }
 
   .taskbar {

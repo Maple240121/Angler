@@ -145,6 +145,17 @@ export function rollFishingDurationSeconds(rng: RandomSource): number {
   return Math.round(minutes * 60);
 }
 
+export function calculateFishingDurationSeconds(rng: RandomSource, fishCaught: number): number {
+  if (fishCaught <= 0) {
+    return 30;
+  }
+  const normalDuration = rollFishingDurationSeconds(rng);
+  if (fishCaught < 5) {
+    return Math.max(30, Math.round(normalDuration * 0.5));
+  }
+  return normalDuration;
+}
+
 export function rollFishingLoot(rng: RandomSource, weather: WeatherState, season: SeasonState): Array<{ itemId: string; quality: Quality; quantity: number }> {
   const fish = DEFAULT_ATLAS.filter((item) => item.type === "fish");
   const seedItems = DEFAULT_ATLAS.filter((item) => item.type === "seed");

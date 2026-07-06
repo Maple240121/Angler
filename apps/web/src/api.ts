@@ -76,6 +76,72 @@ export function openSyncSocket(playerId: string, onMessage: (event: MessageEvent
   return socket;
 }
 
+export interface SyncClientHandlers {
+  onOpen?(): void;
+  onClose?(): void;
+  onError?(error: Event): void;
+  onMessage(event: MessageEvent<string>): void;
+  onReconnectScheduled?(delayMs: number): void;
+}
+
+export interface SyncClient {
+  close(): void;
+  reconnectNow(): void;
+}
+
+export function createSyncClient(playerId: string, handlers: SyncClientHandlers): SyncClient {
+  let socket: WebSocket | undefined;
+  let closedByUser = false;
+  let reconnectTimer: number | undefined;
+  let attempt = 0;
+
+  const connect = () => {
+    window.clearTimeout(reconnectTimer);
+    const url = new URL(API_BASE);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    url.pathname = "/sync";
+    url.searchParams.set("playerId", playerId);
+
+    socket = new WebSocket(url);
+    socket.addEventListener("open", () => {
+      attempt = 0;
+      handlers.onOpen?.();
+    });
+    socket.addEventListener("message", handlers.onMessage);
+    socket.addEventListener("error", (event) => {
+      handlers.onError?.(event);
+    });
+    socket.addEventListener("close", () => {
+      handlers.onClose?.();
+      scheduleReconnect();
+    });
+  };
+
+  const scheduleReconnect = () => {
+    if (closedByUser) return;
+    const delayMs = Math.min(30_000, 1000 * 2 ** attempt);
+    attempt += 1;
+    handlers.onReconnectScheduled?.(delayMs);
+    reconnectTimer = window.setTimeout(connect, delayMs);
+  };
+
+  connect();
+
+  return {
+    close() {
+      closedByUser = true;
+      window.clearTimeout(reconnectTimer);
+      socket?.close();
+    },
+    reconnectNow() {
+      if (closedByUser) return;
+      window.clearTimeout(reconnectTimer);
+      socket?.close();
+      connect();
+    }
+  };
+}
+
 async function fetchJson<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,

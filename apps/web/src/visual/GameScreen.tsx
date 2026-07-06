@@ -1,9 +1,12 @@
 import {
   Backpack,
+  BookOpen,
   CloudSun,
   Coins,
   Fish,
   Hand,
+  MessageSquare,
+  Radio,
   RefreshCw,
   Satellite,
   ShoppingBasket,
@@ -16,14 +19,11 @@ import {
 } from "lucide-react";
 import { VISUAL_REQUIREMENTS } from "@synergy/visual-spec";
 import { QUALITY_LABEL, getAtlasItem } from "@synergy/shared";
-import type { InventoryStack, PlayerPublic, PlayerSnapshot, PlotState, Quality, WorldSnapshot } from "@synergy/shared";
+import type { FeedMessage, InventoryStack, ItemType, PlayerPublic, PlayerSnapshot, PlotState, Quality, WorldSnapshot } from "@synergy/shared";
+import type { ReactNode } from "react";
+import type { SyncState, ToastState } from "../appState";
 
-export type SyncState = "loading" | "online" | "offline" | "syncing";
-
-export interface ToastState {
-  kind: "ok" | "warn";
-  message: string;
-}
+export type InventoryFilter = "all" | ItemType;
 
 export interface GameScreenProps {
   player: PlayerSnapshot;
@@ -34,6 +34,8 @@ export interface GameScreenProps {
   useBait: boolean;
   selectedSeed: string;
   selectedSell: string;
+  seedPickerPlotId?: string;
+  inventoryFilter: InventoryFilter;
   seedOptions: InventoryStack[];
   sellOptions: InventoryStack[];
   marketPrice: Map<string, number>;
@@ -42,12 +44,17 @@ export interface GameScreenProps {
   currentTip: string;
   avatarDirection: "left" | "right" | "down";
   readyFishing: boolean | undefined;
+  personalFeed: FeedMessage[];
+  worldFeed: FeedMessage[];
   onUseBaitChange(value: boolean): void;
   onSelectedSeedChange(value: string): void;
   onSelectedSellChange(value: string): void;
+  onInventoryFilterChange(value: InventoryFilter): void;
   onStartFishing(): void;
   onClaimFishing(): void;
-  onPlant(plotId: string): void;
+  onOpenSeedPicker(plotId: string): void;
+  onCloseSeedPicker(): void;
+  onPlant(plotId: string, seedKey: string): void;
   onHarvest(plotId: string): void;
   onUnlock(plotId: string): void;
   onSellSelected(): void;
@@ -64,6 +71,8 @@ export function GameScreen(props: GameScreenProps) {
     useBait,
     selectedSeed,
     selectedSell,
+    seedPickerPlotId,
+    inventoryFilter,
     seedOptions,
     sellOptions,
     marketPrice,
@@ -72,17 +81,24 @@ export function GameScreen(props: GameScreenProps) {
     currentTip,
     avatarDirection,
     readyFishing,
+    personalFeed,
+    worldFeed,
     onUseBaitChange,
     onSelectedSeedChange,
     onSelectedSellChange,
+    onInventoryFilterChange,
     onStartFishing,
     onClaimFishing,
+    onOpenSeedPicker,
+    onCloseSeedPicker,
     onPlant,
     onHarvest,
     onUnlock,
     onSellSelected,
     onSteal
   } = props;
+
+  const visibleInventory = player.inventory.filter((stack) => inventoryFilter === "all" || getAtlasItem(stack.itemId)?.type === inventoryFilter);
 
   return (
     <main className="app-shell" data-visual-requirements={VISUAL_REQUIREMENTS.length}>
@@ -94,14 +110,19 @@ export function GameScreen(props: GameScreenProps) {
             <p>{player.public.tags.join(" / ")}</p>
           </div>
         </div>
-        <StatusPill sync={sync} />
         <Metric icon={<Coins size={18} />} label="金币" value={player.coins.toString()} />
         <Metric icon={<Trophy size={18} />} label="资产" value={assetValue.toString()} />
-        <Metric icon={<Satellite size={18} />} label="版本" value={world.version} />
+        <StatusPill sync={sync} />
+        <button className="top-action" type="button" disabled>
+          <BookOpen size={18} /> 图鉴
+        </button>
+        <button className="top-action" type="button" disabled>
+          <Trophy size={18} /> 排行
+        </button>
       </section>
 
-      <section className="game-grid">
-        <div className="stage" aria-label="农场和鱼塘">
+      <section className="layout-grid">
+        <section className="stage" aria-label="农场舞台">
           <div className="pond" aria-hidden="true">
             <div className="water-line" />
             <div className="dock" />
@@ -115,14 +136,17 @@ export function GameScreen(props: GameScreenProps) {
                 key={plot.id}
                 plot={plot}
                 now={now}
-                selectedSeed={selectedSeed}
-                onPlant={() => onPlant(plot.id)}
+                seedOptions={seedOptions}
+                seedPickerOpen={seedPickerPlotId === plot.id}
+                onOpenSeedPicker={() => onOpenSeedPicker(plot.id)}
+                onCloseSeedPicker={onCloseSeedPicker}
+                onPlant={(seedKey) => onPlant(plot.id, seedKey)}
                 onHarvest={() => onHarvest(plot.id)}
                 onUnlock={() => onUnlock(plot.id)}
               />
             ))}
           </div>
-        </div>
+        </section>
 
         <section className="action-panel" aria-labelledby="actions-title">
           <h2 id="actions-title">
@@ -131,7 +155,7 @@ export function GameScreen(props: GameScreenProps) {
           <div className="fishing-box">
             <div>
               <strong>{player.fishingTask ? "正在钓鱼" : "鱼竿空闲"}</strong>
-              <p>{player.fishingTask ? `${formatRemaining(player.fishingTask.endsAt, now)} 后可结算` : "钓鱼会产出鱼、种子和少量道具"}</p>
+              <p>{player.fishingTask ? `${formatRemaining(player.fishingTask.endsAt, now)} 后可结算` : "首次钓鱼 30 秒，前 5 次会加速"}</p>
             </div>
             <Progress value={fishingProgress} label="钓鱼进度" />
             <label className="check-row">
@@ -149,62 +173,24 @@ export function GameScreen(props: GameScreenProps) {
             )}
           </div>
 
-          <div className="field-tools">
-            <label>
-              <span>播种</span>
-              <select value={selectedSeed} onChange={(event) => onSelectedSeedChange(event.target.value)}>
-                {seedOptions.map((stack) => (
-                  <option key={stackKey(stack)} value={stackKey(stack)}>
-                    {itemName(stack.itemId)} / {QUALITY_LABEL[stack.quality]} x{stack.quantity}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-        </section>
-
-        <section className="inventory-panel" aria-labelledby="bag-title">
-          <h2 id="bag-title">
-            <Backpack size={20} /> 背包
-          </h2>
-          <div className="stack-list">
-            {player.inventory.map((stack) => (
-              <article key={stackKey(stack)} className="stack-row">
-                <span className={`item-sprite type-${getAtlasItem(stack.itemId)?.type ?? "crop"}`} aria-hidden="true" />
-                <div>
-                  <h3>{itemName(stack.itemId)}</h3>
-                  <p>{itemDescription(stack.itemId)}</p>
-                </div>
-                <strong>{QUALITY_LABEL[stack.quality]} x{stack.quantity}</strong>
-              </article>
-            ))}
-          </div>
-        </section>
-
-        <section className="market-panel" aria-labelledby="market-title">
-          <h2 id="market-title">
-            <ShoppingBasket size={20} /> 市场
-          </h2>
           <label>
-            <span>出售</span>
-            <select value={selectedSell} onChange={(event) => onSelectedSellChange(event.target.value)}>
-              {sellOptions.map((stack) => (
+            <span>默认种子</span>
+            <select value={selectedSeed} onChange={(event) => onSelectedSeedChange(event.target.value)}>
+              {seedOptions.map((stack) => (
                 <option key={stackKey(stack)} value={stackKey(stack)}>
-                  {itemName(stack.itemId)} / {QUALITY_LABEL[stack.quality]} / {marketPrice.get(stackKey(stack)) ?? 0} 金
+                  {itemName(stack.itemId)} / {QUALITY_LABEL[stack.quality]} x{stack.quantity}
                 </option>
               ))}
             </select>
           </label>
-          <button type="button" onClick={onSellSelected} disabled={!selectedSell}>
-            <Coins size={18} /> 出售 1 个
-          </button>
-          <div className="price-ticker" aria-label="市场价格">
-            {world.market.slice(0, 8).map((price) => (
-              <span key={`${price.itemId}:${price.quality}`}>
-                {itemName(price.itemId)} {QUALITY_LABEL[price.quality]} {price.price}
-              </span>
-            ))}
-          </div>
+        </section>
+
+        <section className="trade-panel" aria-labelledby="trade-title">
+          <h2 id="trade-title">
+            <ShoppingBasket size={20} /> 交易区
+          </h2>
+          <MarketTable world={world} marketPrice={marketPrice} selectedSell={selectedSell} onSelectedSellChange={onSelectedSellChange} onSellSelected={onSellSelected} sellOptions={sellOptions} />
+          <InventoryGrid stacks={visibleInventory} filter={inventoryFilter} onFilterChange={onInventoryFilterChange} />
         </section>
 
         <section className="friends-panel" aria-labelledby="friends-title">
@@ -214,7 +200,7 @@ export function GameScreen(props: GameScreenProps) {
           <div className="friend-list">
             {world.players
               .filter((friend) => friend.id !== player.public.id)
-              .slice(0, 5)
+              .slice(0, 8)
               .map((friend) => (
                 <article key={friend.id} className="friend-row">
                   <span className="avatar-dot" style={{ backgroundColor: friend.color }} aria-hidden="true" />
@@ -229,6 +215,9 @@ export function GameScreen(props: GameScreenProps) {
               ))}
           </div>
         </section>
+
+        <FeedPanel className="personal-feed" title="个人消息" icon={<MessageSquare size={20} />} messages={personalFeed} empty="暂无个人消息" />
+        <FeedPanel className="world-feed" title="世界频道" icon={<Radio size={20} />} messages={worldFeed} empty="等待全服事件" />
       </section>
 
       <section className="taskbar" aria-label="当前状态">
@@ -247,7 +236,7 @@ export function GameScreen(props: GameScreenProps) {
   );
 }
 
-function Metric({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) {
+function Metric({ icon, label, value }: { icon: ReactNode; label: string; value: string }) {
   return (
     <div className="metric">
       {icon}
@@ -267,7 +256,27 @@ function StatusPill({ sync }: { sync: SyncState }) {
   );
 }
 
-function PlotTile({ plot, now, selectedSeed, onPlant, onHarvest, onUnlock }: { plot: PlotState; now: number; selectedSeed: string; onPlant: () => void; onHarvest: () => void; onUnlock: () => void }) {
+function PlotTile({
+  plot,
+  now,
+  seedOptions,
+  seedPickerOpen,
+  onOpenSeedPicker,
+  onCloseSeedPicker,
+  onPlant,
+  onHarvest,
+  onUnlock
+}: {
+  plot: PlotState;
+  now: number;
+  seedOptions: InventoryStack[];
+  seedPickerOpen: boolean;
+  onOpenSeedPicker: () => void;
+  onCloseSeedPicker: () => void;
+  onPlant: (seedKey: string) => void;
+  onHarvest: () => void;
+  onUnlock: () => void;
+}) {
   const progress = progressForPlot(plot, now);
   const crop = plot.cropId ? getAtlasItem(plot.cropId) : undefined;
   return (
@@ -275,17 +284,17 @@ function PlotTile({ plot, now, selectedSeed, onPlant, onHarvest, onUnlock }: { p
       <span className="soil-pixels" aria-hidden="true" />
       <div className="plot-copy">
         <h3>{plot.status === "locked" ? "锁定地块" : crop?.name ?? "空地"}</h3>
-        <p>{plot.status === "growing" ? formatRemaining(plot.readyAt, now) : plot.status === "ready" ? "可收获" : plot.status === "locked" ? `${plot.unlockCost} 金` : "待播种"}</p>
+        <p>{plot.status === "growing" ? formatRemaining(plot.readyAt, now) : plot.status === "ready" ? "可收获" : plot.status === "locked" ? `${plot.unlockCost} 金` : "点击播种"}</p>
       </div>
       {plot.status === "growing" && <Progress value={progress} label={`${plot.id} 成长进度`} />}
       {plot.status === "empty" && (
-        <button type="button" onClick={onPlant} disabled={!selectedSeed}>
-          <Sprout size={16} /> 种
+        <button type="button" onClick={onOpenSeedPicker} disabled={seedOptions.length === 0} aria-expanded={seedPickerOpen}>
+          <Sprout size={16} /> 播种
         </button>
       )}
       {plot.status === "ready" && (
         <button type="button" onClick={onHarvest}>
-          <Wheat size={16} /> 收
+          <Wheat size={16} /> 收割
         </button>
       )}
       {plot.status === "locked" && (
@@ -293,7 +302,145 @@ function PlotTile({ plot, now, selectedSeed, onPlant, onHarvest, onUnlock }: { p
           <Coins size={16} /> 解锁
         </button>
       )}
+      {seedPickerOpen && (
+        <div className="seed-popover" role="dialog" aria-label={`${plot.id} 种子选择`}>
+          <div className="seed-popover-head">
+            <strong>选择种子</strong>
+            <button type="button" onClick={onCloseSeedPicker} aria-label="关闭种子选择">
+              x
+            </button>
+          </div>
+          {seedOptions.map((stack) => (
+            <button key={stackKey(stack)} type="button" onClick={() => onPlant(stackKey(stack))}>
+              {itemName(stack.itemId)} / {QUALITY_LABEL[stack.quality]} x{stack.quantity}
+            </button>
+          ))}
+        </div>
+      )}
     </article>
+  );
+}
+
+function MarketTable({
+  world,
+  marketPrice,
+  selectedSell,
+  onSelectedSellChange,
+  onSellSelected,
+  sellOptions
+}: {
+  world: WorldSnapshot;
+  marketPrice: Map<string, number>;
+  selectedSell: string;
+  onSelectedSellChange: (value: string) => void;
+  onSellSelected: () => void;
+  sellOptions: InventoryStack[];
+}) {
+  return (
+    <div className="market-table">
+      <label>
+        <span>出售</span>
+        <select value={selectedSell} onChange={(event) => onSelectedSellChange(event.target.value)}>
+          {sellOptions.map((stack) => (
+            <option key={stackKey(stack)} value={stackKey(stack)}>
+              {itemName(stack.itemId)} / {QUALITY_LABEL[stack.quality]} / {marketPrice.get(stackKey(stack)) ?? 0} 金
+            </option>
+          ))}
+        </select>
+      </label>
+      <button type="button" onClick={onSellSelected} disabled={!selectedSell}>
+        <Coins size={18} /> 出售 1 个
+      </button>
+      <div className="price-table" role="table" aria-label="动态行情">
+        <div className="price-row price-head" role="row">
+          <span role="columnheader">物品</span>
+          <span role="columnheader">原价</span>
+          <span role="columnheader">现价</span>
+          <span role="columnheader">涨跌</span>
+        </div>
+        {world.market.slice(0, 10).map((price) => {
+          const item = getAtlasItem(price.itemId);
+          const base = item?.basePrice ?? price.price;
+          const delta = Math.round((price.price / Math.max(1, base) - 1) * 100);
+          return (
+            <button
+              className={`price-row ${delta >= 0 ? "up" : "down"}`}
+              role="row"
+              type="button"
+              key={`${price.itemId}:${price.quality}`}
+              onClick={() => onSelectedSellChange(`${price.itemId}:${price.quality}`)}
+              onDoubleClick={onSellSelected}
+              title={`供需 EMA ${price.supplyDemandEMA.toFixed(2)}`}
+            >
+              <span role="cell">{itemName(price.itemId)} {QUALITY_LABEL[price.quality]}</span>
+              <span role="cell">{base}</span>
+              <span role="cell">{price.price}</span>
+              <span role="cell">{delta >= 0 ? "+" : ""}{delta}%</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function InventoryGrid({ stacks, filter, onFilterChange }: { stacks: InventoryStack[]; filter: InventoryFilter; onFilterChange: (value: InventoryFilter) => void }) {
+  const filters: Array<{ value: InventoryFilter; label: string }> = [
+    { value: "all", label: "全部" },
+    { value: "fish", label: "鱼获" },
+    { value: "seed", label: "种子" },
+    { value: "crop", label: "作物" },
+    { value: "bait", label: "道具" },
+    { value: "tool", label: "工具" },
+    { value: "charm", label: "护符" }
+  ];
+  return (
+    <div className="inventory-grid-panel">
+      <h3>
+        <Backpack size={18} /> 背包
+      </h3>
+      <div className="filter-tabs" role="group" aria-label="背包分类">
+        {filters.map((entry) => (
+          <button key={entry.value} type="button" aria-pressed={filter === entry.value} onClick={() => onFilterChange(entry.value)}>
+            {entry.label}
+          </button>
+        ))}
+      </div>
+      <div className="inventory-grid" aria-label="背包物品">
+        {stacks.map((stack) => (
+          <article key={stackKey(stack)} className={`inventory-card quality-${stack.quality}`}>
+            <span className={`item-sprite type-${getAtlasItem(stack.itemId)?.type ?? "crop"}`} aria-hidden="true" />
+            <div>
+              <h4>{itemName(stack.itemId)}</h4>
+              <p>{itemDescription(stack.itemId)}</p>
+            </div>
+            <strong>{QUALITY_LABEL[stack.quality]} x{stack.quantity}</strong>
+          </article>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function FeedPanel({ className, title, icon, messages, empty }: { className: string; title: string; icon: ReactNode; messages: FeedMessage[]; empty: string }) {
+  return (
+    <section className={`feed-panel ${className}`} aria-labelledby={`${className}-title`}>
+      <h2 id={`${className}-title`}>
+        {icon} {title}
+      </h2>
+      <div className="feed-list" aria-live={className === "personal-feed" ? "polite" : "off"}>
+        {messages.length === 0 ? (
+          <p>{empty}</p>
+        ) : (
+          messages.slice(0, 6).map((message) => (
+            <article key={message.id} className={`feed-message ${message.severity}`}>
+              <span>{formatClock(message.createdAt)}</span>
+              <strong>{message.text}</strong>
+            </article>
+          ))
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -306,7 +453,7 @@ function Progress({ value, label }: { value: number; label: string }) {
   );
 }
 
-function TaskItem({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) {
+function TaskItem({ icon, label, value }: { icon: ReactNode; label: string; value: string }) {
   return (
     <div className="task-item">
       {icon}

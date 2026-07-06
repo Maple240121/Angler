@@ -39,4 +39,32 @@ describe("server economy endpoints", () => {
     expect(response.statusCode).toBe(200);
     expect(response.json().ok).toBe(false);
   });
+
+  it("starts the first fishing task at 30 seconds and replays idempotently", async () => {
+    const first = await app.inject({
+      method: "POST",
+      url: "/actions/fishing/start",
+      headers: { "x-player-id": "first_fishing_player" },
+      payload: {
+        clientActionId: "client-action-first-fish",
+        version: GAME_VERSION,
+        atlasHash: DEFAULT_ATLAS_HASH
+      }
+    });
+    const replay = await app.inject({
+      method: "POST",
+      url: "/actions/fishing/start",
+      headers: { "x-player-id": "first_fishing_player" },
+      payload: {
+        clientActionId: "client-action-first-fish",
+        version: GAME_VERSION,
+        atlasHash: DEFAULT_ATLAS_HASH
+      }
+    });
+
+    expect(first.statusCode).toBe(200);
+    expect(first.json().ok).toBe(true);
+    expect(first.json().data.task.durationSeconds).toBe(30);
+    expect(replay.json().resultHash).toBe(first.json().resultHash);
+  });
 });

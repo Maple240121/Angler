@@ -10,6 +10,7 @@ import {
 import type {
   ActionResponse,
   BootstrapResponse,
+  FeedMessage,
   FishingTask,
   InventoryStack,
   MarketPrice,
@@ -22,6 +23,7 @@ import type {
   WorldSnapshot
 } from "@synergy/shared";
 import { SeededRng, randomId } from "@synergy/shared";
+import { largeSaleEvent, presenceEvent, rareFishingEvent, stealEvent, templateBroadcastAdapter } from "./broadcast.js";
 import { log, warn } from "./logging.js";
 
 type SocketLike = {
@@ -115,6 +117,7 @@ export class GameService {
       world: this.snapshotWorld()
     });
     this.broadcastPublic("presence", { playerId, online: true });
+    void this.broadcastWorldEvent(presenceEvent(this.toPublic(player), true));
   }
 
   disconnect(playerId: string, socket: SocketLike) {
@@ -127,6 +130,7 @@ export class GameService {
         player.online = false;
         player.lastSeenAt = new Date().toISOString();
         this.touch(player);
+        void this.broadcastWorldEvent(presenceEvent(this.toPublic(player), false));
       }
       this.broadcastPublic("presence", { playerId, online: false });
     }
@@ -144,7 +148,7 @@ export class GameService {
         this.removeInventory(player, body.baitItemId, "common", 1);
       }
       const rng = new SeededRng(`${playerId}:${body.clientActionId}:${Date.now()}`);
-      const durationSeconds = this.formulas.fishing.durationSeconds(rng);
+      const durationSeconds = this.formulas.fishing.durationSecondsForPlayer(rng, player.stats.fishCaught);
       const now = new Date();
       const endsAt = new Date(now.getTime() + durationSeconds * 1000);
       const task: FishingTask = {
@@ -185,6 +189,10 @@ export class GameService {
         const item = this.formulas.catalog.getItem(drop.itemId);
         if (item?.type === "fish") {
           player.stats.fishCaught += drop.quantity;
+          const event = rareFishingEvent(this.toPublic(player), item.name, drop.quality);
+          if (event) {
+            void this.broadcastWorldEvent(event);
+          }
         }
       }
       task.status = "claimed";
@@ -269,9 +277,13 @@ export class GameService {
       plot.stolenBy = [...(plot.stolenBy ?? []), player.id];
       this.addInventory(player, plot.cropId, plot.quality, 1);
       player.stats.steals += 1;
+      const stolenItem = this.formulas.catalog.getItem(plot.cropId);
       this.touch(target);
       this.touch(player);
       log("farming", "steal", { playerId, targetPlayerId: target.id, plotId: plot.id, itemId: plot.cropId });
+      if (stolenItem) {
+        void this.broadcastWorldEvent(stealEvent(this.toPublic(player), this.toPublic(target), stolenItem.name, plot.quality));
+      }
       return this.response(player, "偷菜成功", { stolen: { itemId: plot.cropId, quality: plot.quality, quantity: 1 }, player: this.snapshotPlayer(player), target: this.toPublic(target) });
     });
   }
@@ -310,6 +322,10 @@ export class GameService {
       this.bumpSupply(`${body.itemId}:${body.quality}`, body.quantity);
       this.touch(player);
       log("market", "sell", { playerId, itemId: body.itemId, quality: body.quality, quantity: body.quantity, gain });
+      const event = largeSaleEvent(this.toPublic(player), gain);
+      if (event) {
+        void this.broadcastWorldEvent(event);
+      }
       return this.response(player, "出售成功", { gain, player: this.snapshotPlayer(player), market: this.market() });
     });
   }
@@ -653,6 +669,12 @@ export class GameService {
         socket.send(message);
       }
     }
+  }
+
+  private async broadcastWorldEvent(event: FeedMessage) {
+    const rendered = await templateBroadcastAdapter.render(event);
+    this.broadcastPublic("world_event", rendered);
+    log("broadcast", "world_event", { id: rendered.id, kind: rendered.kind, actorId: rendered.actorId });
   }
 
   private send(socket: SocketLike, type: string, payload: unknown) {

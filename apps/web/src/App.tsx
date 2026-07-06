@@ -1,36 +1,35 @@
 import { getAtlasItem } from "@synergy/shared";
-import type { ActionResponse, BootstrapResponse, InventoryStack, PlayerPublic, PlayerSnapshot, WorldSnapshot } from "@synergy/shared";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { bootstrap, getPlayerId, getPublicFarm, makeActionPayload, openSyncSocket, postAction } from "./api";
+import type { ActionResponse, BootstrapResponse, FeedMessage, InventoryStack, PlayerPublic, PlayerSnapshot, WorldSnapshot } from "@synergy/shared";
+import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
+import type { Dispatch } from "react";
+import { bootstrap, createSyncClient, getPlayerId, getPublicFarm, makeActionPayload, postAction } from "./api";
 import type { PublicFarmResponse } from "./api";
+import { appReducer, initialAppState, makeFeedMessage } from "./appState";
+import type { AppAction } from "./appState";
 import { addPendingAction, listPendingActions, loadSnapshot, removePendingAction, saveSnapshot } from "./storage";
 import { GameScreen, parseStackKey, progressBetween, progressForPlot } from "./visual/GameScreen";
-import type { SyncState, ToastState } from "./visual/GameScreen";
+import type { InventoryFilter } from "./visual/GameScreen";
 
 export function App() {
-  const [player, setPlayer] = useState<PlayerSnapshot>();
-  const [world, setWorld] = useState<WorldSnapshot>();
-  const [sync, setSync] = useState<SyncState>("loading");
-  const [toast, setToast] = useState<ToastState>({ kind: "ok", message: "正在连接世界时钟" });
+  const [state, dispatch] = useReducer(appReducer, initialAppState);
   const [now, setNow] = useState(() => Date.now());
   const [useBait, setUseBait] = useState(false);
   const [selectedSeed, setSelectedSeed] = useState("");
   const [selectedSell, setSelectedSell] = useState("");
+  const [seedPickerPlotId, setSeedPickerPlotId] = useState<string>();
+  const [inventoryFilter, setInventoryFilter] = useState<InventoryFilter>("all");
   const [friendFarm, setFriendFarm] = useState<PublicFarmResponse>();
   const [tipsIndex, setTipsIndex] = useState(0);
 
   const refresh = useCallback(async () => {
-    setSync((value) => (value === "offline" ? "syncing" : value));
+    dispatch({ type: "SYNC", sync: "syncing", message: "同步中" });
     try {
       const snapshot = await bootstrap();
-      applySnapshot(snapshot, setPlayer, setWorld);
       await saveSnapshot(snapshot);
-      setSync("online");
-      setToast({ kind: "ok", message: "同步完成" });
-      await flushPending(snapshot.world, setPlayer, setWorld, setToast);
+      dispatch({ type: "SNAPSHOT", snapshot, message: "同步完成" });
+      await flushPending(snapshot.world, dispatch);
     } catch {
-      setSync("offline");
-      setToast({ kind: "warn", message: "网络不可用，显示最近缓存" });
+      dispatch({ type: "SYNC", sync: "offline", message: "网络不可用，显示最近缓存" });
     }
   }, []);
 
@@ -38,11 +37,10 @@ export function App() {
     let cancelled = false;
     loadSnapshot().then((cached) => {
       if (cached && !cancelled) {
-        applySnapshot(cached, setPlayer, setWorld);
-        setToast({ kind: "ok", message: "已载入本地备份" });
+        dispatch({ type: "SNAPSHOT", snapshot: cached, message: "已载入本地备份" });
       }
     });
-    refresh();
+    void refresh();
     return () => {
       cancelled = true;
     };
@@ -51,7 +49,7 @@ export function App() {
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     const syncTimer = window.setInterval(refresh, 60_000);
-    const focus = () => refresh();
+    const focus = () => void refresh();
     window.addEventListener("focus", focus);
     return () => {
       window.clearInterval(timer);
@@ -61,35 +59,54 @@ export function App() {
   }, [refresh]);
 
   useEffect(() => {
-    const playerId = getPlayerId();
-    const socket = openSyncSocket(playerId, (event) => {
-      const message = JSON.parse(event.data) as { type: string; payload: BootstrapResponse | { player?: PlayerSnapshot; world: WorldSnapshot } };
-      if (message.type === "bootstrap") {
-        const payload = message.payload as BootstrapResponse;
-        applySnapshot(payload, setPlayer, setWorld);
-        void saveSnapshot(payload);
+    const client = createSyncClient(getPlayerId(), {
+      onOpen: () => dispatch({ type: "SYNC", sync: "online", message: "实时连接已恢复" }),
+      onClose: () => dispatch({ type: "SYNC", sync: "offline", message: "实时连接断开" }),
+      onError: () => dispatch({ type: "SYNC", sync: "offline", message: "实时连接异常" }),
+      onReconnectScheduled: (delayMs) => dispatch({ type: "SYNC", sync: "syncing", message: `${Math.round(delayMs / 1000)} 秒后重连` }),
+      onMessage: (event) => {
+        const message = JSON.parse(event.data) as { type: string; payload: BootstrapResponse | { player?: PlayerSnapshot; world: WorldSnapshot } | FeedMessage | { playerId: string; online: boolean } };
+        if (message.type === "bootstrap") {
+          const payload = message.payload as BootstrapResponse;
+          dispatch({ type: "SNAPSHOT", snapshot: payload });
+          void saveSnapshot(payload);
+          return;
+        }
+        if (message.type === "tick") {
+          const payload = message.payload as { player?: PlayerSnapshot; world: WorldSnapshot };
+          dispatch({ type: "TICK", player: payload.player, world: payload.world });
+          return;
+        }
+        if (message.type === "world_event") {
+          dispatch({ type: "WORLD_FEED", message: message.payload as FeedMessage });
+          return;
+        }
+        if (message.type === "presence") {
+          const payload = message.payload as { playerId: string; online: boolean };
+          dispatch({
+            type: "WORLD_FEED",
+            message: makeFeedMessage({
+              scope: "world",
+              kind: "presence",
+              text: `${payload.playerId} ${payload.online ? "上线了" : "离线了"}`,
+              actorId: payload.playerId,
+              severity: "info"
+            })
+          });
+        }
       }
-      if (message.type === "tick") {
-        const payload = message.payload as { player?: PlayerSnapshot; world: WorldSnapshot };
-        if (payload.player) setPlayer(payload.player);
-        setWorld(payload.world);
-      }
-      setSync("online");
     });
-    socket.addEventListener("open", () => setSync("online"));
-    socket.addEventListener("close", () => setSync("offline"));
-    socket.addEventListener("error", () => setSync("offline"));
-    return () => socket.close();
+    return () => client.close();
   }, []);
 
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
-      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
+      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || event.target instanceof HTMLButtonElement) return;
       if (event.key.toLowerCase() === "f") {
         void startFishing();
       }
       if (event.key.toLowerCase() === "h") {
-        const plot = player?.plots.find((entry) => progressForPlot(entry, now) >= 1);
+        const plot = state.player?.plots.find((entry) => progressForPlot(entry, now) >= 1);
         if (plot) void harvest(plot.id);
       }
     };
@@ -103,12 +120,12 @@ export function App() {
   }, []);
 
   const seedOptions = useMemo(() => {
-    return (player?.inventory ?? []).filter((stack) => getAtlasItem(stack.itemId)?.type === "seed" && stack.quantity > 0);
-  }, [player]);
+    return (state.player?.inventory ?? []).filter((stack) => getAtlasItem(stack.itemId)?.type === "seed" && stack.quantity > 0);
+  }, [state.player]);
 
   const sellOptions = useMemo(() => {
-    return (player?.inventory ?? []).filter((stack) => stack.quantity > 0);
-  }, [player]);
+    return (state.player?.inventory ?? []).filter((stack) => stack.quantity > 0);
+  }, [state.player]);
 
   useEffect(() => {
     if (!selectedSeed && seedOptions[0]) {
@@ -119,33 +136,34 @@ export function App() {
     }
   }, [seedOptions, selectedSeed, selectedSell, sellOptions]);
 
-  const marketPrice = useMemo(() => new Map((world?.market ?? []).map((entry) => [`${entry.itemId}:${entry.quality}`, entry.price])), [world]);
-  const assetValue = player?.public.assetValue ?? 0;
-  const fishingProgress = player?.fishingTask ? progressBetween(player.fishingTask.startsAt, player.fishingTask.endsAt, now) : 0;
-  const currentTip = world ? tips(world)[tipsIndex % tips(world).length] : "正在读取图鉴";
-  const avatarDirection = player?.fishingTask ? "left" : player?.plots.some((plot) => progressForPlot(plot, now) >= 1) ? "down" : "right";
-  const readyFishing = player?.fishingTask && fishingProgress >= 1;
+  const marketPrice = useMemo(() => new Map((state.world?.market ?? []).map((entry) => [`${entry.itemId}:${entry.quality}`, entry.price])), [state.world]);
+  const assetValue = state.player?.public.assetValue ?? 0;
+  const fishingProgress = state.player?.fishingTask ? progressBetween(state.player.fishingTask.startsAt, state.player.fishingTask.endsAt, now) : 0;
+  const currentTip = state.world ? tips(state.world)[tipsIndex % tips(state.world).length] : "正在读取图鉴";
+  const avatarDirection = state.player?.fishingTask ? "left" : state.player?.plots.some((plot) => progressForPlot(plot, now) >= 1) ? "down" : "right";
+  const readyFishing = state.player?.fishingTask && fishingProgress >= 1;
 
   async function startFishing() {
-    const baitAvailable = (player?.inventory ?? []).some((stack) => stack.itemId === "driftwood_bait" && stack.quantity > 0);
+    const baitAvailable = (state.player?.inventory ?? []).some((stack) => stack.itemId === "driftwood_bait" && stack.quantity > 0);
     await action<{ player: PlayerSnapshot }>("/actions/fishing/start", {
       baitItemId: useBait && baitAvailable ? "driftwood_bait" : undefined
     });
   }
 
   async function claimFishing() {
-    if (!player?.fishingTask) return;
-    await action<{ player: PlayerSnapshot; loot: InventoryStack[] }>("/actions/fishing/claim", { taskId: player.fishingTask.id });
+    if (!state.player?.fishingTask) return;
+    await action<{ player: PlayerSnapshot; loot: InventoryStack[] }>("/actions/fishing/claim", { taskId: state.player.fishingTask.id });
   }
 
-  async function plant(plotId: string) {
-    const stack = parseStackKey(selectedSeed);
+  async function plant(plotId: string, seedKey = selectedSeed) {
+    const stack = parseStackKey(seedKey);
     if (!stack) return;
     await action<{ player: PlayerSnapshot }>("/plots/plant", {
       plotId,
       seedItemId: stack.itemId,
       quality: stack.quality
     });
+    setSeedPickerPlotId(undefined);
   }
 
   async function harvest(plotId: string) {
@@ -153,6 +171,7 @@ export function App() {
   }
 
   async function unlock(plotId: string) {
+    if (!window.confirm("确认花费金币解锁这块地？")) return;
     await action<{ player: PlayerSnapshot }>("/plots/unlock", { plotId });
   }
 
@@ -172,7 +191,7 @@ export function App() {
       setFriendFarm(farm);
       const target = farm.plots.find((plot) => plot.stealableQty > 0) ?? farm.plots.find((plot) => plot.status === "ready");
       if (!target) {
-        setToast({ kind: "warn", message: "这位群友暂无可偷作物" });
+        dispatch({ type: "TOAST", toast: { kind: "warn", message: "这位群友暂无可偷作物" } });
         return;
       }
       await action<{ player: PlayerSnapshot }>("/plots/steal", {
@@ -180,30 +199,37 @@ export function App() {
         plotId: target.id
       });
     } catch {
-      setToast({ kind: "warn", message: "群友农场读取失败" });
+      dispatch({ type: "TOAST", toast: { kind: "warn", message: "群友农场读取失败" } });
     }
   }
 
   async function action<T>(path: string, extra: Record<string, unknown>) {
-    if (!world) return;
-    const payload = makeActionPayload(extra, world);
-    setSync("syncing");
+    if (!state.world) return;
+    const payload = makeActionPayload(extra, state.world);
+    dispatch({ type: "SYNC", sync: "syncing", message: "提交操作中" });
     try {
       const result = await postAction<T>(path, payload);
-      applyActionResult(result, setPlayer, setWorld);
-      setToast({ kind: result.ok ? "ok" : "warn", message: result.message });
-      setSync("online");
-      const snapshot = await bootstrap();
-      applySnapshot(snapshot, setPlayer, setWorld);
-      await saveSnapshot(snapshot);
+      const feed = makePersonalFeed(path, result);
+      dispatch({ type: "ACTION_RESULT", result, message: feed });
+      await saveResultSnapshot(state, result);
+      dispatch({ type: "SYNC", sync: "online", pendingActions: (await listPendingActions()).length });
     } catch {
       await addPendingAction(path, payload);
-      setSync("offline");
-      setToast({ kind: "warn", message: "操作已缓存，恢复连接后重试" });
+      const pendingActions = await listPendingActions();
+      dispatch({ type: "SYNC", sync: "offline", message: "操作已缓存，恢复连接后重试", pendingActions: pendingActions.length });
+      dispatch({
+        type: "PERSONAL_FEED",
+        message: makeFeedMessage({
+          scope: "personal",
+          kind: "error",
+          text: "操作已缓存，等待重连后重试",
+          severity: "warning"
+        })
+      });
     }
   }
 
-  if (!player || !world) {
+  if (!state.player || !state.world) {
     return (
       <main className="boot-screen">
         <div className="pixel-loader" aria-hidden="true" />
@@ -215,14 +241,16 @@ export function App() {
 
   return (
     <GameScreen
-      player={player}
-      world={world}
-      sync={sync}
-      toast={toast}
+      player={state.player}
+      world={state.world}
+      sync={state.sync}
+      toast={state.toast}
       now={now}
       useBait={useBait}
       selectedSeed={selectedSeed}
       selectedSell={selectedSell}
+      seedPickerPlotId={seedPickerPlotId}
+      inventoryFilter={inventoryFilter}
       seedOptions={seedOptions}
       sellOptions={sellOptions}
       marketPrice={marketPrice}
@@ -231,12 +259,17 @@ export function App() {
       currentTip={currentTip}
       avatarDirection={avatarDirection}
       readyFishing={readyFishing}
+      personalFeed={state.personalFeed}
+      worldFeed={state.worldFeed}
       onUseBaitChange={setUseBait}
       onSelectedSeedChange={setSelectedSeed}
       onSelectedSellChange={setSelectedSell}
+      onInventoryFilterChange={setInventoryFilter}
       onStartFishing={() => void startFishing()}
       onClaimFishing={() => void claimFishing()}
-      onPlant={(plotId) => void plant(plotId)}
+      onOpenSeedPicker={setSeedPickerPlotId}
+      onCloseSeedPicker={() => setSeedPickerPlotId(undefined)}
+      onPlant={(plotId, seedKey) => void plant(plotId, seedKey)}
       onHarvest={(plotId) => void harvest(plotId)}
       onUnlock={(plotId) => void unlock(plotId)}
       onSellSelected={() => void sellSelected()}
@@ -245,32 +278,48 @@ export function App() {
   );
 }
 
-function applySnapshot(snapshot: BootstrapResponse, setPlayer: (player: PlayerSnapshot) => void, setWorld: (world: WorldSnapshot) => void) {
-  setPlayer(snapshot.player);
-  setWorld(snapshot.world);
-}
-
-function applyActionResult(result: ActionResponse<unknown>, setPlayer: (player: PlayerSnapshot) => void, setWorld: React.Dispatch<React.SetStateAction<WorldSnapshot | undefined>>) {
-  if (!result.ok || !result.data || typeof result.data !== "object") return;
-  const data = result.data as { player?: PlayerSnapshot; market?: WorldSnapshot["market"] };
-  if (data.player) setPlayer(data.player);
-  if (data.market) {
-    setWorld((world) => (world ? { ...world, market: data.market! } : world));
-  }
-}
-
-async function flushPending(world: WorldSnapshot, setPlayer: (player: PlayerSnapshot) => void, setWorld: React.Dispatch<React.SetStateAction<WorldSnapshot | undefined>>, setToast: (toast: ToastState) => void) {
+async function flushPending(world: WorldSnapshot, dispatch: Dispatch<AppAction>) {
   const pending = await listPendingActions();
   for (const pendingAction of pending.slice(0, 5)) {
     try {
       const result = await postAction(pendingAction.path, { ...pendingAction.payload, atlasHash: world.atlasHash });
-      applyActionResult(result, setPlayer, setWorld);
+      dispatch({ type: "ACTION_RESULT", result, message: makePersonalFeed(pendingAction.path, result) });
       await removePendingAction(pendingAction.id);
     } catch {
-      setToast({ kind: "warn", message: "仍有操作等待重试" });
+      dispatch({ type: "SYNC", sync: "syncing", message: "仍有操作等待重试", pendingActions: pending.length });
       return;
     }
   }
+  dispatch({ type: "SYNC", sync: "online", pendingActions: (await listPendingActions()).length });
+}
+
+async function saveResultSnapshot(state: { player?: PlayerSnapshot; world?: WorldSnapshot }, result: ActionResponse<unknown>) {
+  if (!result.ok || !result.data || typeof result.data !== "object") return;
+  const data = result.data as { player?: PlayerSnapshot; world?: WorldSnapshot; market?: WorldSnapshot["market"] };
+  const player = data.player ?? state.player;
+  const world = data.world ?? (data.market && state.world ? { ...state.world, market: data.market } : state.world);
+  if (player && world) {
+    await saveSnapshot({ player, world });
+  }
+}
+
+function makePersonalFeed(path: string, result: ActionResponse<unknown>): FeedMessage {
+  if (!result.ok) {
+    return makeFeedMessage({
+      scope: "personal",
+      kind: "error",
+      text: result.message,
+      severity: "warning"
+    });
+  }
+  const data = result.data && typeof result.data === "object" ? (result.data as { gain?: number }) : {};
+  const text = path.includes("/market/sell") && data.gain ? `${result.message}，获得 ${data.gain} 金` : result.message;
+  return makeFeedMessage({
+    scope: "personal",
+    kind: path.includes("fishing") ? "fishing" : path.includes("market") ? "market" : path.includes("steal") ? "steal" : path.includes("plot") || path.includes("plots") ? "farming" : "system",
+    text,
+    severity: "success"
+  });
 }
 
 function stackKey(stack: Pick<InventoryStack, "itemId" | "quality">) {

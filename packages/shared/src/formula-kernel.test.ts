@@ -14,10 +14,12 @@ describe("GameFormulaKernel", () => {
     const weather = defaultFormulaKernel.world.weather(new Date("2026-07-06T00:00:00.000Z"));
     const season = defaultFormulaKernel.world.season(new Date("2026-07-06T00:00:00.000Z"));
     const duration = defaultFormulaKernel.fishing.durationSeconds(rng);
+    const beginnerDuration = defaultFormulaKernel.fishing.durationSecondsForPlayer(new SeededRng("beginner"), 0);
     const loot = defaultFormulaKernel.fishing.loot(rng, weather, season);
     const seed = defaultFormulaKernel.catalog.getItem("turnip_seed");
 
     expect(duration).toBeGreaterThanOrEqual(300);
+    expect(beginnerDuration).toBe(30);
     expect(loot.length).toBeGreaterThanOrEqual(2);
     expect(seed).toBeDefined();
     expect(defaultFormulaKernel.farming.growSeconds(seed!, "common", weather, season, 1)).toBeGreaterThan(0);

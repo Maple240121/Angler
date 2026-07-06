@@ -109,6 +109,20 @@ export interface MarketPrice {
   signedMarketPrice: string;
 }
 
+export type FeedScope = "personal" | "world";
+export type FeedKind = "system" | "fishing" | "farming" | "market" | "steal" | "presence" | "milestone" | "error";
+export type FeedSeverity = "info" | "success" | "rare" | "warning";
+
+export interface FeedMessage {
+  id: string;
+  scope: FeedScope;
+  kind: FeedKind;
+  text: string;
+  createdAt: string;
+  actorId?: string;
+  severity: FeedSeverity;
+}
+
 export interface WorldSnapshot {
   now: string;
   timezone: "Asia/Shanghai";

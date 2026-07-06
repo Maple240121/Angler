@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_ATLAS, DEFAULT_ATLAS_HASH, calculateGrowSeconds, calculateMarketPrice, getSeason, getWeather, rollFishingDurationSeconds, rollFishingLoot } from "./index.js";
+import { DEFAULT_ATLAS, DEFAULT_ATLAS_HASH, calculateFishingDurationSeconds, calculateGrowSeconds, calculateMarketPrice, getSeason, getWeather, rollFishingDurationSeconds, rollFishingLoot } from "./index.js";
 import { SeededRng } from "./rng.js";
 
 describe("shared formulas", () => {
@@ -10,6 +10,17 @@ describe("shared formulas", () => {
       expect(seconds).toBeGreaterThanOrEqual(5 * 60);
       expect(seconds).toBeLessThanOrEqual(60 * 60);
     }
+  });
+
+  it("accelerates beginner fishing cadence", () => {
+    expect(calculateFishingDurationSeconds(new SeededRng("first-cast"), 0)).toBe(30);
+    const rng = new SeededRng("beginner-cast");
+    const duration = calculateFishingDurationSeconds(rng, 3);
+    expect(duration).toBeGreaterThanOrEqual(30);
+    expect(duration).toBeLessThanOrEqual(30 * 60);
+    const normal = calculateFishingDurationSeconds(new SeededRng("normal-cast"), 5);
+    expect(normal).toBeGreaterThanOrEqual(5 * 60);
+    expect(normal).toBeLessThanOrEqual(60 * 60);
   });
 
   it("always includes a seed drop in fishing loot", () => {

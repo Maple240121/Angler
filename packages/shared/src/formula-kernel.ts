@@ -5,6 +5,7 @@ import {
   calculateAssetValue,
   calculateGrowSeconds,
   calculateHarvestQuantity,
+  calculateFishingDurationSeconds,
   calculateMarketPrice,
   getSeason,
   getWeather,
@@ -37,6 +38,7 @@ export interface GameFormulaKernel {
   };
   readonly fishing: {
     durationSeconds(rng: RandomSource): number;
+    durationSecondsForPlayer(rng: RandomSource, fishCaught: number): number;
     loot(rng: RandomSource, weather: WeatherState, season: SeasonState): Array<{ itemId: string; quality: Quality; quantity: number }>;
   };
   readonly farming: {
@@ -68,6 +70,7 @@ export const defaultFormulaKernel: GameFormulaKernel = {
   },
   fishing: {
     durationSeconds: rollFishingDurationSeconds,
+    durationSecondsForPlayer: calculateFishingDurationSeconds,
     loot: rollFishingLoot
   },
   farming: {
