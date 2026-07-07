@@ -5,6 +5,7 @@ import type { ActionPayload } from "./api";
 const DB_NAME = "synergy-web-cache";
 const SNAPSHOT_STORE = "snapshots";
 const PENDING_STORE = "pendingActions";
+const GUIDE_STORE = "guide";
 
 interface PendingAction {
   id: string;
@@ -14,10 +15,17 @@ interface PendingAction {
 }
 
 async function db() {
-  return openDB(DB_NAME, 1, {
+  return openDB(DB_NAME, 2, {
     upgrade(database) {
-      database.createObjectStore(SNAPSHOT_STORE);
-      database.createObjectStore(PENDING_STORE, { keyPath: "id" });
+      if (!database.objectStoreNames.contains(SNAPSHOT_STORE)) {
+        database.createObjectStore(SNAPSHOT_STORE);
+      }
+      if (!database.objectStoreNames.contains(PENDING_STORE)) {
+        database.createObjectStore(PENDING_STORE, { keyPath: "id" });
+      }
+      if (!database.objectStoreNames.contains(GUIDE_STORE)) {
+        database.createObjectStore(GUIDE_STORE);
+      }
     }
   });
 }
@@ -51,4 +59,14 @@ export async function listPendingActions(): Promise<PendingAction[]> {
 export async function removePendingAction(id: string) {
   const database = await db();
   await database.delete(PENDING_STORE, id);
+}
+
+export async function loadGuideProgress(): Promise<string[]> {
+  const database = await db();
+  return (await database.get(GUIDE_STORE, "completed")) ?? [];
+}
+
+export async function saveGuideProgress(completed: string[]) {
+  const database = await db();
+  await database.put(GUIDE_STORE, completed, "completed");
 }

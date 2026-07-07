@@ -2,24 +2,32 @@ import cors from "@fastify/cors";
 import websocket from "@fastify/websocket";
 import {
   bootstrapQuerySchema,
+  charmUseSchema,
   fishingClaimSchema,
   fishingStartSchema,
+  guideProgressSchema,
+  itemCraftSchema,
+  itemPurchaseSchema,
   marketSellSchema,
   plotIdActionSchema,
   plotPlantSchema,
   publicProfileSchema,
+  rodEquipSchema,
+  rodPurchaseSchema,
+  rodSlotUnlockSchema,
   stealPlotSchema
 } from "@synergy/shared";
 import Fastify from "fastify";
 import { ZodError, type ZodSchema } from "zod";
 import { createDatabase, createRedis } from "./db/client.js";
 import { log, warn } from "./logging.js";
+import { createGameRepository } from "./repository.js";
 import { GameService } from "./service.js";
 
 export function buildApp() {
-  createDatabase();
+  const database = createDatabase();
   createRedis();
-  const game = new GameService();
+  const game = new GameService(createGameRepository(database));
   game.start();
 
   const app = Fastify({ logger: false });
@@ -31,7 +39,7 @@ export function buildApp() {
   });
   app.register(websocket, { options: { maxPayload: 64 * 1024 } });
 
-  app.get("/health", async () => ({ ok: true, at: new Date().toISOString() }));
+  app.get("/health", async () => ({ ok: true, at: new Date().toISOString(), storage: game.storageMode() }));
 
   app.get("/version/manifest", async () => game.versionManifest());
 
@@ -84,7 +92,48 @@ export function buildApp() {
     return game.sell(playerId, parseSchema(marketSellSchema, request.body));
   });
 
+  app.post("/rods/purchase", async (request) => {
+    const playerId = getPlayerId(request.headers);
+    return game.purchaseRod(playerId, parseSchema(rodPurchaseSchema, request.body));
+  });
+
+  app.post("/rods/equip", async (request) => {
+    const playerId = getPlayerId(request.headers);
+    return game.equipRod(playerId, parseSchema(rodEquipSchema, request.body));
+  });
+
+  app.post("/rods/unlock-slot", async (request) => {
+    const playerId = getPlayerId(request.headers);
+    return game.unlockFishingSlot(playerId, parseSchema(rodSlotUnlockSchema, request.body));
+  });
+
+  app.post("/charms/use", async (request) => {
+    const playerId = getPlayerId(request.headers);
+    return game.useCharm(playerId, parseSchema(charmUseSchema, request.body));
+  });
+
+  app.post("/items/purchase", async (request) => {
+    const playerId = getPlayerId(request.headers);
+    return game.purchaseItem(playerId, parseSchema(itemPurchaseSchema, request.body));
+  });
+
+  app.post("/items/craft", async (request) => {
+    const playerId = getPlayerId(request.headers);
+    return game.craftItem(playerId, parseSchema(itemCraftSchema, request.body));
+  });
+
+  app.post("/guide/progress", async (request) => {
+    const playerId = getPlayerId(request.headers);
+    const body = parseSchema(guideProgressSchema, request.body);
+    return game.recordGuideProgress(playerId, body.step);
+  });
+
   app.get("/leaderboard/assets", async () => game.leaderboard());
+
+  app.get("/atlas/progress", async (request) => {
+    const playerId = getPlayerId(request.headers);
+    return game.atlasProgress(playerId);
+  });
 
   app.get<{ Params: { playerId: string } }>("/players/:playerId/farm", async (request, reply) => {
     const farm = game.publicFarm(request.params.playerId);
@@ -94,12 +143,16 @@ export function buildApp() {
     return farm;
   });
 
-  app.get("/sync", { websocket: true }, (socket, request) => {
-    const queryPlayerId = new URL(request.url ?? "/sync", "http://localhost").searchParams.get("playerId");
-    const playerId = queryPlayerId ?? getPlayerId(request.headers);
-    game.connect(playerId, socket);
-    socket.on("close", () => game.disconnect(playerId, socket));
-    socket.on("error", (error: Error) => warn("sync", "socket_error", { playerId, message: error.message }));
+  app.after((error) => {
+    if (error) throw error;
+    app.get("/sync", { websocket: true }, (socket, request) => {
+      const queryPlayerId = new URL(request.url ?? "/sync", "http://localhost").searchParams.get("playerId");
+      const playerId = queryPlayerId ?? getPlayerId(request.headers);
+      const peer = toSocketPeer(socket);
+      void game.connect(playerId, peer).catch((error: unknown) => warn("sync", "connect_failed", { playerId, message: error instanceof Error ? error.message : "unknown websocket connect error" }));
+      onSocketEvent(socket, "close", () => game.disconnect(playerId, peer));
+      onSocketEvent(socket, "error", (socketError) => warn("sync", "socket_error", { playerId, message: socketError instanceof Error ? socketError.message : "unknown websocket error" }));
+    });
   });
 
   app.setErrorHandler((error, _request, reply) => {
@@ -126,4 +179,43 @@ function getPlayerId(headers: Record<string, string | string[] | undefined>) {
 
 function parseSchema<T>(schema: ZodSchema<T>, value: unknown): T {
   return schema.parse(value);
+}
+
+interface RawSocketLike {
+  send?: (data: string) => void;
+  close?: () => void;
+  terminate?: () => void;
+  on?: (event: string, listener: (...args: unknown[]) => void) => void;
+  socket?: RawSocketLike;
+}
+
+function toSocketPeer(socket: unknown) {
+  const transport = resolveSocketTransport(socket);
+  return {
+    send(data: string) {
+      transport.send?.(data);
+    },
+    close() {
+      if (typeof transport.close === "function") {
+        transport.close();
+      } else {
+        transport.terminate?.();
+      }
+    }
+  };
+}
+
+function resolveSocketTransport(socket: unknown): RawSocketLike {
+  const candidate = socket as RawSocketLike;
+  const transport = typeof candidate.send === "function" ? candidate : candidate.socket;
+  if (!transport || typeof transport.send !== "function") {
+    throw new Error("WebSocket transport is missing send()");
+  }
+  return transport;
+}
+
+function onSocketEvent(socket: unknown, event: "close" | "error", listener: (...args: unknown[]) => void) {
+  const candidate = socket as RawSocketLike;
+  const emitter = typeof candidate.on === "function" ? candidate : candidate.socket;
+  emitter?.on?.(event, listener);
 }

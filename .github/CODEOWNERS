@@ -1,0 +1,16 @@
+# Kernel ownership
+/packages/shared/ @kernel-team
+
+# Server ownership
+/apps/server/ @server-team
+
+# Visual ownership
+/apps/web/src/visual/ @visual-team
+/packages/visual-spec/ @visual-team
+/docs/VISUAL_REQUIREMENTS.md @visual-team
+
+# Integration and process ownership
+/apps/web/src/App.tsx @integration-team
+/apps/web/src/api.ts @integration-team
+/apps/web/src/storage.ts @integration-team
+/docs/ @integration-team
