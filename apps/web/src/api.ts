@@ -18,6 +18,8 @@ export interface PublicFarmResponse {
     status: string;
     cropId?: string;
     quality?: string;
+    qualityScore?: number;
+    affixId?: string;
     readyAt?: string;
     stealableQty: number;
   }>;
@@ -94,9 +96,11 @@ export function createSyncClient(playerId: string, handlers: SyncClientHandlers)
   let closedByUser = false;
   let reconnectTimer: number | undefined;
   let attempt = 0;
+  let connectionToken = 0;
 
   const connect = () => {
     window.clearTimeout(reconnectTimer);
+    const token = ++connectionToken;
     const url = new URL(API_BASE);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     url.pathname = "/sync";
@@ -104,14 +108,20 @@ export function createSyncClient(playerId: string, handlers: SyncClientHandlers)
 
     socket = new WebSocket(url);
     socket.addEventListener("open", () => {
+      if (token !== connectionToken) return;
       attempt = 0;
       handlers.onOpen?.();
     });
-    socket.addEventListener("message", handlers.onMessage);
+    socket.addEventListener("message", (event) => {
+      if (token !== connectionToken) return;
+      handlers.onMessage(event);
+    });
     socket.addEventListener("error", (event) => {
+      if (token !== connectionToken) return;
       handlers.onError?.(event);
     });
     socket.addEventListener("close", () => {
+      if (token !== connectionToken) return;
       handlers.onClose?.();
       scheduleReconnect();
     });
@@ -131,11 +141,13 @@ export function createSyncClient(playerId: string, handlers: SyncClientHandlers)
     close() {
       closedByUser = true;
       window.clearTimeout(reconnectTimer);
+      connectionToken += 1;
       socket?.close();
     },
     reconnectNow() {
       if (closedByUser) return;
       window.clearTimeout(reconnectTimer);
+      connectionToken += 1;
       socket?.close();
       connect();
     }

@@ -20,7 +20,7 @@ describe("appReducer", () => {
       serverRevision: 2,
       atlasHash: "atlas:test",
       resultHash: "result:test",
-      data: { market: [{ itemId: "river_sardine", quality: "common", price: 12, supplyDemandEMA: 1, signedMarketPrice: "price:test" }] }
+      data: { market: [{ itemId: "river_sardine", quality: "common", basePrice: 14, price: 12, supplyDemandEMA: 1, deltaPercent: -14, trend: "down", recentPrices: [12], signedMarketPrice: "price:test" }] }
     };
     const next = appReducer(state, {
       type: "ACTION_RESULT",

@@ -1,5 +1,5 @@
 import { DEFAULT_ATLAS, getAtlasItem } from "./atlas.js";
-import { getSeason, getWeather, rollFishingDurationSeconds, rollFishingLoot, calculateMarketPrice } from "./formulas.js";
+import { getSeason, getWeather, inventoryStackKey, rollFishingDurationSeconds, rollFishingLoot, calculateMarketPrice } from "./formulas.js";
 import { SeededRng } from "./rng.js";
 import type { InventoryStack, MarketPrice } from "./types.js";
 import { itemHash } from "./hashes.js";
@@ -20,7 +20,7 @@ export function simulateEconomy(seed: string, ticks = 500): EconomySimulationRes
   const now = new Date("2026-07-06T04:00:00.000Z");
   const weather = getWeather(now, seed);
   const season = getSeason(now);
-  const market = DEFAULT_ATLAS.flatMap((item) => QUALITIES.map((quality) => calculateMarketPrice(item, quality, weather, season, 1)));
+  const market = DEFAULT_ATLAS.flatMap((item) => (item.qualityEnabled ? QUALITIES : ["common" as const]).map((quality) => calculateMarketPrice(item, quality, weather, season, 1)));
   const bag = new Map<string, InventoryStack>();
   let fishCaught = 0;
   let seedsFound = 0;
@@ -28,14 +28,16 @@ export function simulateEconomy(seed: string, ticks = 500): EconomySimulationRes
     rollFishingDurationSeconds(rng);
     const loot = rollFishingLoot(rng, weather, season);
     for (const drop of loot) {
-      const key = `${drop.itemId}:${drop.quality}`;
+      const key = inventoryStackKey(drop);
       const existing = bag.get(key);
       const quantity = (existing?.quantity ?? 0) + drop.quantity;
       bag.set(key, {
         itemId: drop.itemId,
         quality: drop.quality,
+        qualityScore: drop.qualityScore,
+        affixId: drop.affixId,
         quantity,
-        itemHash: itemHash({ itemId: drop.itemId, quality: drop.quality, quantity })
+        itemHash: itemHash({ itemId: drop.itemId, quality: drop.quality, qualityScore: drop.qualityScore, affixId: drop.affixId, quantity })
       });
       const item = getAtlasItem(drop.itemId);
       if (item?.type === "fish") fishCaught += drop.quantity;

@@ -18,7 +18,8 @@ describe("GameFormulaKernel", () => {
     const loot = defaultFormulaKernel.fishing.loot(rng, weather, season);
     const seed = defaultFormulaKernel.catalog.getItem("turnip_seed");
 
-    expect(duration).toBeGreaterThanOrEqual(300);
+    expect(duration).toBeGreaterThanOrEqual(60);
+    expect(defaultFormulaKernel.fishing.durationSeconds(new SeededRng("deep"), "deep")).toBeGreaterThanOrEqual(600);
     expect(beginnerDuration).toBe(30);
     expect(loot.length).toBeGreaterThanOrEqual(2);
     expect(seed).toBeDefined();

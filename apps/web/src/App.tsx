@@ -1,25 +1,47 @@
-import { getAtlasItem } from "@synergy/shared";
-import type { ActionResponse, BootstrapResponse, FeedMessage, InventoryStack, PlayerPublic, PlayerSnapshot, WorldSnapshot } from "@synergy/shared";
+import { DEFAULT_ATLAS, QUALITIES, QUALITY_COEFF, getAtlasItem, inventoryStackKey } from "@synergy/shared";
+import type { ActionResponse, AtlasItem, BootstrapResponse, FeedMessage, FishingMode, InventoryStack, PlayerPublic, PlayerSnapshot, WorldSnapshot } from "@synergy/shared";
 import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
 import type { Dispatch } from "react";
 import { bootstrap, createSyncClient, getPlayerId, getPublicFarm, makeActionPayload, postAction } from "./api";
 import type { PublicFarmResponse } from "./api";
 import { appReducer, initialAppState, makeFeedMessage } from "./appState";
 import type { AppAction } from "./appState";
-import { addPendingAction, listPendingActions, loadSnapshot, removePendingAction, saveSnapshot } from "./storage";
+import { addPendingAction, listPendingActions, loadGuideProgress, loadSnapshot, removePendingAction, saveGuideProgress, saveSnapshot } from "./storage";
 import { GameScreen, parseStackKey, progressBetween, progressForPlot } from "./visual/GameScreen";
 import type { InventoryFilter } from "./visual/GameScreen";
+
+export interface FeedbackEvent {
+  id: string;
+  kind: "coins" | "loot" | "crop" | "steal" | "system";
+  text: string;
+}
 
 export function App() {
   const [state, dispatch] = useReducer(appReducer, initialAppState);
   const [now, setNow] = useState(() => Date.now());
   const [useBait, setUseBait] = useState(false);
+  const [fishingMode, setFishingMode] = useState<FishingMode>("quick");
+  const [selectedBait, setSelectedBait] = useState("");
   const [selectedSeed, setSelectedSeed] = useState("");
   const [selectedSell, setSelectedSell] = useState("");
+  const [selectedRodPurchase, setSelectedRodPurchase] = useState("copper_rod");
+  const [selectedRodEquip, setSelectedRodEquip] = useState("");
+  const [selectedConsumablePurchase, setSelectedConsumablePurchase] = useState("spicy_bait");
+  const [selectedCharm, setSelectedCharm] = useState("");
   const [seedPickerPlotId, setSeedPickerPlotId] = useState<string>();
   const [inventoryFilter, setInventoryFilter] = useState<InventoryFilter>("all");
   const [friendFarm, setFriendFarm] = useState<PublicFarmResponse>();
   const [tipsIndex, setTipsIndex] = useState(0);
+  const [guideCompleted, setGuideCompleted] = useState<string[]>([]);
+  const [feedbackEvents, setFeedbackEvents] = useState<FeedbackEvent[]>([]);
+
+  const pushFeedback = useCallback((event: Omit<FeedbackEvent, "id">) => {
+    setFeedbackEvents((current) => [...current.slice(-3), { ...event, id: `feedback-${Date.now()}-${Math.random().toString(36).slice(2)}` }]);
+  }, []);
+
+  const dismissFeedback = useCallback((id: string) => {
+    setFeedbackEvents((current) => current.filter((event) => event.id !== id));
+  }, []);
 
   const refresh = useCallback(async () => {
     dispatch({ type: "SYNC", sync: "syncing", message: "同步中" });
@@ -81,6 +103,10 @@ export function App() {
           dispatch({ type: "WORLD_FEED", message: message.payload as FeedMessage });
           return;
         }
+        if (message.type === "personal_event") {
+          dispatch({ type: "PERSONAL_FEED", message: message.payload as FeedMessage });
+          return;
+        }
         if (message.type === "presence") {
           const payload = message.payload as { playerId: string; online: boolean };
           dispatch({
@@ -119,55 +145,132 @@ export function App() {
     return () => window.clearInterval(timer);
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    loadGuideProgress().then((completed) => {
+      if (!cancelled) setGuideCompleted(completed);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const seedOptions = useMemo(() => {
     return (state.player?.inventory ?? []).filter((stack) => getAtlasItem(stack.itemId)?.type === "seed" && stack.quantity > 0);
   }, [state.player]);
 
   const sellOptions = useMemo(() => {
-    return (state.player?.inventory ?? []).filter((stack) => stack.quantity > 0);
+    return (state.player?.inventory ?? []).filter((stack) => {
+      const item = getAtlasItem(stack.itemId);
+      return stack.quantity > 0 && (item?.type === "fish" || item?.type === "crop");
+    });
   }, [state.player]);
 
+  const ownedRodOptions = useMemo(() => {
+    return (state.player?.inventory ?? []).filter((stack) => getAtlasItem(stack.itemId)?.type === "tool" && stack.quantity > 0);
+  }, [state.player]);
+
+  const baitOptions = useMemo(() => {
+    return (state.player?.inventory ?? []).filter((stack) => getAtlasItem(stack.itemId)?.type === "bait" && stack.quantity > 0);
+  }, [state.player]);
+
+  const charmOptions = useMemo(() => {
+    return (state.player?.inventory ?? []).filter((stack) => getAtlasItem(stack.itemId)?.type === "charm" && stack.quantity > 0);
+  }, [state.player]);
+
+  const rodShopOptions = useMemo(() => {
+    return DEFAULT_ATLAS.filter((item): item is AtlasItem => item.type === "tool" && typeof item.effects?.rodLevel === "number");
+  }, []);
+
+  const consumableShopOptions = useMemo(() => {
+    return DEFAULT_ATLAS.filter((item): item is AtlasItem => item.type === "bait" || item.type === "charm");
+  }, []);
+
   useEffect(() => {
-    if (!selectedSeed && seedOptions[0]) {
+    if (baitOptions.length > 0 && (!selectedBait || !baitOptions.some((stack) => stack.itemId === selectedBait))) {
+      setSelectedBait(baitOptions[0].itemId);
+    }
+    if (baitOptions.length === 0 && selectedBait) {
+      setSelectedBait("");
+      setUseBait(false);
+    }
+    if (seedOptions.length > 0 && (!selectedSeed || !seedOptions.some((stack) => stackKey(stack) === selectedSeed))) {
       setSelectedSeed(stackKey(seedOptions[0]));
     }
-    if (!selectedSell && sellOptions[0]) {
+    if (seedOptions.length === 0 && selectedSeed) {
+      setSelectedSeed("");
+    }
+    if (sellOptions.length > 0 && (!selectedSell || !sellOptions.some((stack) => stackKey(stack) === selectedSell))) {
       setSelectedSell(stackKey(sellOptions[0]));
     }
-  }, [seedOptions, selectedSeed, selectedSell, sellOptions]);
+    if (sellOptions.length === 0 && selectedSell) {
+      setSelectedSell("");
+    }
+    if (selectedRodEquip && !ownedRodOptions.some((stack) => stack.itemId === selectedRodEquip)) {
+      setSelectedRodEquip("");
+    } else if (!selectedRodEquip && ownedRodOptions[0]) {
+      setSelectedRodEquip(ownedRodOptions[0].itemId);
+    }
+    if (charmOptions.length > 0 && (!selectedCharm || !charmOptions.some((stack) => stack.itemId === selectedCharm))) {
+      setSelectedCharm(charmOptions[0].itemId);
+    }
+    if (charmOptions.length === 0 && selectedCharm) {
+      setSelectedCharm("");
+    }
+  }, [baitOptions, charmOptions, ownedRodOptions, seedOptions, selectedBait, selectedCharm, selectedRodEquip, selectedSeed, selectedSell, sellOptions]);
 
-  const marketPrice = useMemo(() => new Map((state.world?.market ?? []).map((entry) => [`${entry.itemId}:${entry.quality}`, entry.price])), [state.world]);
+  const marketPrice = useMemo(() => {
+    const prices = new Map<string, number>();
+    for (const entry of state.world?.market ?? []) {
+      prices.set(`${entry.itemId}:${entry.quality}`, entry.price);
+      const item = getAtlasItem(entry.itemId);
+      if (!item?.qualityEnabled) continue;
+      for (const quality of QUALITIES) {
+        prices.set(`${entry.itemId}:${quality}`, Math.round(entry.price * QUALITY_COEFF[quality]));
+      }
+    }
+    return prices;
+  }, [state.world]);
   const assetValue = state.player?.public.assetValue ?? 0;
-  const fishingProgress = state.player?.fishingTask ? progressBetween(state.player.fishingTask.startsAt, state.player.fishingTask.endsAt, now) : 0;
+  const fishingTasks = state.player?.fishingTasks ?? (state.player?.fishingTask ? [state.player.fishingTask] : []);
+  const primaryFishingTask = fishingTasks[0];
+  const fishingProgress = primaryFishingTask ? progressBetween(primaryFishingTask.startsAt, primaryFishingTask.endsAt, now) : 0;
   const currentTip = state.world ? tips(state.world)[tipsIndex % tips(state.world).length] : "正在读取图鉴";
-  const avatarDirection = state.player?.fishingTask ? "left" : state.player?.plots.some((plot) => progressForPlot(plot, now) >= 1) ? "down" : "right";
-  const readyFishing = state.player?.fishingTask && fishingProgress >= 1;
+  const avatarDirection = fishingTasks.length > 0 ? "left" : state.player?.plots.some((plot) => progressForPlot(plot, now) >= 1) ? "down" : "right";
 
-  async function startFishing() {
-    const baitAvailable = (state.player?.inventory ?? []).some((stack) => stack.itemId === "driftwood_bait" && stack.quantity > 0);
-    await action<{ player: PlayerSnapshot }>("/actions/fishing/start", {
-      baitItemId: useBait && baitAvailable ? "driftwood_bait" : undefined
+  async function startFishing(slotId = "slot_1") {
+    const baitAvailable = selectedBait ? (state.player?.inventory ?? []).some((stack) => stack.itemId === selectedBait && stack.quantity > 0) : false;
+    const result = await action<{ player: PlayerSnapshot }>("/actions/fishing/start", {
+      slotId,
+      mode: fishingMode,
+      baitItemId: useBait && baitAvailable ? selectedBait : undefined
     });
+    if (result?.ok) await completeGuideStep("fishing");
   }
 
-  async function claimFishing() {
-    if (!state.player?.fishingTask) return;
-    await action<{ player: PlayerSnapshot; loot: InventoryStack[] }>("/actions/fishing/claim", { taskId: state.player.fishingTask.id });
+  async function claimFishing(taskId?: string) {
+    const task = taskId ? fishingTasks.find((entry) => entry.id === taskId) : fishingTasks.find((entry) => progressBetween(entry.startsAt, entry.endsAt, now) >= 1) ?? fishingTasks[0];
+    if (!task) return;
+    await action<{ player: PlayerSnapshot; loot: InventoryStack[] }>("/actions/fishing/claim", { taskId: task.id });
   }
 
   async function plant(plotId: string, seedKey = selectedSeed) {
     const stack = parseStackKey(seedKey);
     if (!stack) return;
-    await action<{ player: PlayerSnapshot }>("/plots/plant", {
+    const result = await action<{ player: PlayerSnapshot }>("/plots/plant", {
       plotId,
       seedItemId: stack.itemId,
-      quality: stack.quality
+      quality: stack.quality,
+      qualityScore: stack.qualityScore,
+      affixId: stack.affixId
     });
     setSeedPickerPlotId(undefined);
+    if (result?.ok) await completeGuideStep("planting");
   }
 
   async function harvest(plotId: string) {
-    await action<{ player: PlayerSnapshot }>("/plots/harvest", { plotId });
+    const result = await action<{ player: PlayerSnapshot }>("/plots/harvest", { plotId });
+    if (result?.ok) await completeGuideStep("harvesting");
   }
 
   async function unlock(plotId: string) {
@@ -178,11 +281,42 @@ export function App() {
   async function sellSelected() {
     const stack = parseStackKey(selectedSell);
     if (!stack) return;
-    await action<{ player: PlayerSnapshot; gain: number }>("/market/sell", {
+    const result = await action<{ player: PlayerSnapshot; gain: number }>("/market/sell", {
       itemId: stack.itemId,
       quality: stack.quality,
+      qualityScore: stack.qualityScore,
+      affixId: stack.affixId,
       quantity: 1
     });
+    if (result?.ok) await completeGuideStep("selling");
+  }
+
+  async function purchaseRod() {
+    if (!selectedRodPurchase) return;
+    await action<{ player: PlayerSnapshot }>("/rods/purchase", { itemId: selectedRodPurchase });
+  }
+
+  async function purchaseConsumable() {
+    if (!selectedConsumablePurchase) return;
+    await action<{ player: PlayerSnapshot }>("/items/purchase", { itemId: selectedConsumablePurchase, quantity: 1 });
+  }
+
+  async function craftSpicyBait() {
+    await action<{ player: PlayerSnapshot }>("/items/craft", { recipeId: "spicy_bait_from_fire_pepper" });
+  }
+
+  async function equipRod() {
+    await action<{ player: PlayerSnapshot }>("/rods/equip", { itemId: selectedRodEquip || undefined });
+  }
+
+  async function unlockFishingSlot() {
+    const nextSlot = `slot_${(state.player?.progression.unlockedRodSlots ?? 1) + 1}`;
+    await action<{ player: PlayerSnapshot }>("/rods/unlock-slot", { slotId: nextSlot });
+  }
+
+  async function useCharmItem() {
+    if (!selectedCharm) return;
+    await action<{ player: PlayerSnapshot }>("/charms/use", { itemId: selectedCharm });
   }
 
   async function steal(friend: PlayerPublic) {
@@ -194,13 +328,21 @@ export function App() {
         dispatch({ type: "TOAST", toast: { kind: "warn", message: "这位群友暂无可偷作物" } });
         return;
       }
-      await action<{ player: PlayerSnapshot }>("/plots/steal", {
+      const result = await action<{ player: PlayerSnapshot }>("/plots/steal", {
         targetPlayerId: friend.id,
         plotId: target.id
       });
+      if (result?.ok) await completeGuideStep("stealing");
     } catch {
       dispatch({ type: "TOAST", toast: { kind: "warn", message: "群友农场读取失败" } });
     }
+  }
+
+  async function completeGuideStep(step: string) {
+    if (guideCompleted.includes(step)) return;
+    const next = [...guideCompleted, step];
+    setGuideCompleted(next);
+    await saveGuideProgress(next);
   }
 
   async function action<T>(path: string, extra: Record<string, unknown>) {
@@ -211,8 +353,13 @@ export function App() {
       const result = await postAction<T>(path, payload);
       const feed = makePersonalFeed(path, result);
       dispatch({ type: "ACTION_RESULT", result, message: feed });
+      const feedback = makeActionFeedback(path, result);
+      if (feedback) {
+        pushFeedback(feedback);
+      }
       await saveResultSnapshot(state, result);
       dispatch({ type: "SYNC", sync: "online", pendingActions: (await listPendingActions()).length });
+      return result;
     } catch {
       await addPendingAction(path, payload);
       const pendingActions = await listPendingActions();
@@ -226,6 +373,7 @@ export function App() {
           severity: "warning"
         })
       });
+      return undefined;
     }
   }
 
@@ -247,26 +395,51 @@ export function App() {
       toast={state.toast}
       now={now}
       useBait={useBait}
+      fishingMode={fishingMode}
+      selectedBait={selectedBait}
       selectedSeed={selectedSeed}
       selectedSell={selectedSell}
+      selectedRodPurchase={selectedRodPurchase}
+      selectedRodEquip={selectedRodEquip}
+      selectedConsumablePurchase={selectedConsumablePurchase}
+      selectedCharm={selectedCharm}
       seedPickerPlotId={seedPickerPlotId}
       inventoryFilter={inventoryFilter}
       seedOptions={seedOptions}
       sellOptions={sellOptions}
+      ownedRodOptions={ownedRodOptions}
+      baitOptions={baitOptions}
+      charmOptions={charmOptions}
+      rodShopOptions={rodShopOptions}
+      consumableShopOptions={consumableShopOptions}
       marketPrice={marketPrice}
       assetValue={assetValue}
       fishingProgress={fishingProgress}
+      fishingTasks={fishingTasks}
       currentTip={currentTip}
       avatarDirection={avatarDirection}
-      readyFishing={readyFishing}
       personalFeed={state.personalFeed}
       worldFeed={state.worldFeed}
+      feedbackEvents={feedbackEvents}
+      guideCompleted={guideCompleted}
       onUseBaitChange={setUseBait}
+      onFishingModeChange={setFishingMode}
+      onSelectedBaitChange={setSelectedBait}
       onSelectedSeedChange={setSelectedSeed}
       onSelectedSellChange={setSelectedSell}
+      onSelectedRodPurchaseChange={setSelectedRodPurchase}
+      onSelectedRodEquipChange={setSelectedRodEquip}
+      onSelectedConsumablePurchaseChange={setSelectedConsumablePurchase}
+      onSelectedCharmChange={setSelectedCharm}
       onInventoryFilterChange={setInventoryFilter}
-      onStartFishing={() => void startFishing()}
-      onClaimFishing={() => void claimFishing()}
+      onStartFishing={(slotId) => void startFishing(slotId)}
+      onClaimFishing={(taskId) => void claimFishing(taskId)}
+      onPurchaseRod={() => void purchaseRod()}
+      onPurchaseConsumable={() => void purchaseConsumable()}
+      onCraftSpicyBait={() => void craftSpicyBait()}
+      onEquipRod={() => void equipRod()}
+      onUnlockFishingSlot={() => void unlockFishingSlot()}
+      onUseCharm={() => void useCharmItem()}
       onOpenSeedPicker={setSeedPickerPlotId}
       onCloseSeedPicker={() => setSeedPickerPlotId(undefined)}
       onPlant={(plotId, seedKey) => void plant(plotId, seedKey)}
@@ -274,11 +447,12 @@ export function App() {
       onUnlock={(plotId) => void unlock(plotId)}
       onSellSelected={() => void sellSelected()}
       onSteal={(friend) => void steal(friend)}
+      onFeedbackDone={dismissFeedback}
     />
   );
 }
 
-async function flushPending(world: WorldSnapshot, dispatch: Dispatch<AppAction>) {
+export async function flushPending(world: WorldSnapshot, dispatch: Dispatch<AppAction>) {
   const pending = await listPendingActions();
   for (const pendingAction of pending.slice(0, 5)) {
     try {
@@ -322,8 +496,36 @@ function makePersonalFeed(path: string, result: ActionResponse<unknown>): FeedMe
   });
 }
 
-function stackKey(stack: Pick<InventoryStack, "itemId" | "quality">) {
-  return `${stack.itemId}:${stack.quality}`;
+export function makeActionFeedback(path: string, result: ActionResponse<unknown>): Omit<FeedbackEvent, "id"> | undefined {
+  if (!result.ok || !result.data || typeof result.data !== "object") return undefined;
+  const data = result.data as {
+    gain?: number;
+    harvested?: InventoryStack;
+    loot?: InventoryStack[];
+    stolen?: InventoryStack;
+  };
+  if (path.includes("/market/sell") && data.gain) {
+    return { kind: "coins", text: `+${data.gain} 金` };
+  }
+  if (path.includes("/plots/harvest") && data.harvested) {
+    return { kind: "crop", text: `+${describeStack(data.harvested)}` };
+  }
+  if (path.includes("/actions/fishing/claim") && data.loot?.length) {
+    return { kind: "loot", text: data.loot.slice(0, 2).map(describeStack).join(" / ") };
+  }
+  if (path.includes("/plots/steal") && data.stolen) {
+    return { kind: "steal", text: `+${describeStack(data.stolen)}` };
+  }
+  return undefined;
+}
+
+function describeStack(stack: Pick<InventoryStack, "itemId" | "quantity">) {
+  const item = getAtlasItem(stack.itemId);
+  return `${item?.name ?? stack.itemId} x${stack.quantity}`;
+}
+
+function stackKey(stack: Pick<InventoryStack, "itemId" | "quality" | "qualityScore" | "affixId">) {
+  return inventoryStackKey(stack);
 }
 
 function tips(world: WorldSnapshot) {
